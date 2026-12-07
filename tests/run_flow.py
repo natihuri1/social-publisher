@@ -98,6 +98,8 @@ yts = [x for x in log if x[0] == "youtube"]
 check("YouTube upload: title, public, full file", yts[0][2] == {"title": "My Short", "privacy": "public", "len": "300000"} and yts[1][2]["bytes"] == 300000, str(yts))
 check("Meta fetched every media URL successfully", d["fetched"] and all(s in (200, 206) for _, s, _ in d["fetched"]), str(d["fetched"][:3]))
 
+r = c.post("/api/posts", data={"account_ids": f"{fb['id']}", "scheduled_at": "2031-03-01T10:00", "caption": "keep"}, files=[("files", ("k.png", png("orange"), "image/png"))])
+thumb_keep = next(p for p in c.get("/api/posts").json() if p["id"] == r.json()["id"])["thumb"]
 # edit + delete
 check("reschedule pending post", c.patch(f"/api/posts/{fut}", json={"scheduled_at": "2031-02-01T09:00"}).status_code == 200)
 p = next(p for p in c.get("/api/posts").json() if p["id"] == fut)
@@ -106,5 +108,22 @@ check("editing a published post refused", c.patch(f"/api/posts/{car}", json={"ca
 check("retry refused for non-failed target", c.post(f"/api/targets/{posts[car]['targets'][0]['id']}/retry").status_code == 400)
 check("delete post", c.delete(f"/api/posts/{fut}").status_code == 200 and anon.get(thumb).status_code == 404)
 check("index and legal pages served", all(anon.get(p).status_code == 200 for p in ("/", "/privacy", "/terms", "/health")))
+# automation API
+api = httpx.Client(base_url=B, timeout=60)
+check("automation API refuses without a token", api.get("/api/v1/accounts").status_code == 401 and api.post("/api/v1/posts", json={}).status_code == 401)
+check("session cookie alone does not open the automation API", c.get("/api/v1/accounts").status_code == 401)
+tok = c.post("/api/token").json()["token"]
+H = {"Authorization": "Bearer " + tok}
+check("wrong token refused", api.get("/api/v1/accounts", headers={"Authorization": "Bearer sp_wrong"}).status_code == 401)
+check("token lists accounts without secrets", api.get("/api/v1/accounts", headers=H).status_code == 200 and all("token" not in a for a in api.get("/api/v1/accounts", headers=H).json()))
+r = api.post("/api/v1/posts", headers=H, json={"targets": [{"brand": "alien music lab", "platform": "instagram"}, {"brand": "Nope", "platform": "instagram"}], "media_urls": [B + thumb_keep], "caption": "x"})
+check("unknown target rejects the whole post", r.status_code == 400 and "Nope" in r.text, r.text)
+r = api.post("/api/v1/posts", headers=H, json={"targets": [{"brand": "alien music lab", "platform": "instagram"}, {"brand": "Alien Music Lab", "platform": "facebook"}], "media_urls": [B + thumb_keep], "caption": "from a scheduled task", "scheduled_at": "now"})
+check("API post accepted", r.status_code == 200 and len(r.json()["targets"]) == 2, r.text)
+pid = r.json()["id"]; time.sleep(6)
+stt = api.get(f"/api/v1/posts/{pid}", headers=H).json()
+check("API post published and status readable", sorted((x["platform"], x["status"]) for x in stt["targets"]) == [("facebook", "published"), ("instagram", "published")] and all(x["result_url"] for x in stt["targets"]), str(stt))
+tok2 = c.post("/api/token").json()["token"]
+check("new token revokes the old one", api.get("/api/v1/accounts", headers=H).status_code == 401 and api.get("/api/v1/accounts", headers={"Authorization": "Bearer " + tok2}).status_code == 200)
 print("\nFAILED: " + ", ".join(fails) if fails else "\nALL PASSED")
 sys.exit(1 if fails else 0)

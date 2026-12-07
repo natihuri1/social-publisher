@@ -432,27 +432,12 @@ def _parse_when(value: str) -> str:
     return local.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-@app.post("/api/posts")
-async def create_post(
-    request: Request,
-    caption: str = Form(""),
-    yt_title: str = Form(""),
-    scheduled_at: str = Form(""),
-    account_ids: str = Form(""),
-    urls: str = Form(""),
-    files: list[UploadFile] = File(default=[]),
-):
-    require_login(request)
-    ids = [int(x) for x in account_ids.split(",") if x.strip().isdigit()]
-    accs = db.q(f"SELECT * FROM accounts WHERE id IN ({','.join('?' * len(ids))})", ids) if ids else []
+async def _create_post(accs, caption, yt_title, when, files, url_list) -> int:
+    """Shared by the web form and the automation API: store media, validate the mix, queue targets."""
     if not accs:
         raise HTTPException(400, "לא נבחר אף יעד")
-    when = _parse_when(scheduled_at)
-    url_list = [u.strip() for u in urls.splitlines() if u.strip()]
-    files = [f for f in files if f.filename]
     if not files and not url_list:
         raise HTTPException(400, "לא צורף קובץ או קישור")
-
     token = secrets.token_hex(16)
     folder = db.MEDIA_DIR / token
     folder.mkdir(parents=True)
@@ -499,7 +484,98 @@ async def create_post(
     )
     for a in accs:
         db.ex("INSERT INTO targets(post_id,account_id) VALUES(?,?)", (post_id, a["id"]))
+    return post_id
+
+
+@app.post("/api/posts")
+async def create_post(
+    request: Request,
+    caption: str = Form(""),
+    yt_title: str = Form(""),
+    scheduled_at: str = Form(""),
+    account_ids: str = Form(""),
+    urls: str = Form(""),
+    files: list[UploadFile] = File(default=[]),
+):
+    require_login(request)
+    ids = [int(x) for x in account_ids.split(",") if x.strip().isdigit()]
+    accs = db.q(f"SELECT * FROM accounts WHERE id IN ({','.join('?' * len(ids))})", ids) if ids else []
+    post_id = await _create_post(
+        accs, caption, yt_title, _parse_when(scheduled_at),
+        [f for f in files if f.filename], [u.strip() for u in urls.splitlines() if u.strip()],
+    )
     return {"ok": True, "id": post_id}
+
+
+# ------------------------------------------------- automation API (token)
+# For scheduled tasks and scripts: same queue as the web form, authenticated by a bearer token.
+
+
+def require_token(request: Request) -> None:
+    stored = db.get_setting("api_token_hash")
+    auth = request.headers.get("authorization", "")
+    given = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    if not stored or not given or not hmac.compare_digest(hashlib.sha256(given.encode()).hexdigest(), stored):
+        raise HTTPException(401, "invalid or missing API token")
+
+
+@app.post("/api/token")
+def new_token(request: Request):
+    require_login(request)
+    token = "sp_" + secrets.token_urlsafe(32)
+    db.set_setting("api_token_hash", hashlib.sha256(token.encode()).hexdigest())
+    return {"token": token}  # shown once; only its hash is kept
+
+
+def _post_status(post_id: int) -> dict:
+    post = db.one("SELECT id, kind, scheduled_at FROM posts WHERE id=?", (post_id,))
+    if not post:
+        raise HTTPException(404, "post not found")
+    post["targets"] = db.q(
+        """SELECT a.brand, a.platform, a.name, t.status, t.attempts, t.error, t.result_url, t.published_at
+           FROM targets t JOIN accounts a ON a.id=t.account_id WHERE t.post_id=?""",
+        (post_id,),
+    )
+    return post
+
+
+@app.get("/api/v1/accounts")
+def v1_accounts(request: Request):
+    require_token(request)
+    return db.q("SELECT id, platform, name, brand FROM accounts ORDER BY brand, platform")
+
+
+@app.post("/api/v1/posts")
+async def v1_create(request: Request):
+    require_token(request)
+    body = await request.json()
+    accs, missing = [], []
+    for t in body.get("targets") or []:
+        if isinstance(t, int):
+            row = db.one("SELECT * FROM accounts WHERE id=?", (t,))
+        else:
+            row = db.one(
+                "SELECT * FROM accounts WHERE lower(brand)=lower(?) AND platform=?",
+                (str(t.get("brand", "")), str(t.get("platform", "")).lower()),
+            )
+        (accs.append(row) if row else missing.append(t))
+    if missing:
+        # Refuse the whole post rather than silently publishing to fewer places than asked.
+        raise HTTPException(400, f"unknown targets: {json.dumps(missing, ensure_ascii=False)}")
+    urls = body.get("media_urls") or []
+    if not isinstance(urls, list) or not all(isinstance(u, str) for u in urls):
+        raise HTTPException(400, "media_urls must be a list of URLs")
+    post_id = await _create_post(
+        accs, str(body.get("caption", "")), str(body.get("yt_title", "")),
+        _parse_when(str(body.get("scheduled_at", ""))), [], urls,
+    )
+    return _post_status(post_id)
+
+
+@app.get("/api/v1/posts/{post_id}")
+def v1_status(post_id: int, request: Request):
+    require_token(request)
+    return _post_status(post_id)
 
 
 @app.get("/api/posts")

@@ -232,6 +232,12 @@ dialog::backdrop{background:rgba(29,27,58,.45)}
         <div class="field"><span class="lab">כתובת להדבקה ב-Authorized redirect URIs</span><div class="copy"><code id="google_redirect"></code><button type="button" class="btn ghost small" data-copy="google_redirect">העתק</button></div></div>
         <div class="actions"><button class="btn">שמור הגדרות</button></div>
       </form>
+      <div class="form" style="margin-top:8px">
+        <h3>חיבור למשימות אוטומטיות</h3>
+        <p class="hint" style="margin:0">מפתח שמאפשר למשימות המתוזמנות שלך להכניס פוסטים לתור בלי להיכנס לממשק. יצירת מפתח חדש מבטלת את הקודם.</p>
+        <div class="actions"><button type="button" class="btn ghost" id="tokenBtn">צור מפתח חדש</button></div>
+        <div class="field" id="tokenBox" hidden><span class="lab">המפתח מוצג פעם אחת בלבד. העתק ושמור אותו עכשיו.</span><div class="copy"><code id="api_token"></code><button type="button" class="btn ghost small" data-copy="api_token">העתק</button></div></div>
+      </div>
     </section>
   </main>
 </div>
@@ -489,6 +495,13 @@ $('#settingsForm').addEventListener('submit', async e => {
   const json = {}; for (const k of ['meta_app_id', 'meta_app_secret', 'google_client_id', 'google_client_secret']) json[k] = $('#' + k).value;
   try { await api('/api/settings', {method: 'POST', json}); $('#meta_app_secret').value = $('#google_client_secret').value = ''; await loadSettings(); flash('ההגדרות נשמרו', true); }
   catch (err) { flash(err.message); }
+});
+let tokenArmed = false;
+$('#tokenBtn').addEventListener('click', async () => {
+  if (!tokenArmed) { tokenArmed = true; $('#tokenBtn').textContent = 'לחץ שוב לאישור (המפתח הקודם יבוטל)'; return; }
+  try { const d = await api('/api/token', {method: 'POST'}); $('#api_token').textContent = d.token; $('#tokenBox').hidden = false; }
+  catch (err) { flash(err.message); }
+  tokenArmed = false; $('#tokenBtn').textContent = 'צור מפתח חדש';
 });
 document.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', async () => {
   try { await navigator.clipboard.writeText($('#' + b.dataset.copy).textContent); b.textContent = 'הועתק'; setTimeout(() => b.textContent = 'העתק', 1500); } catch (_) {}
