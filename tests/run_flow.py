@@ -1,0 +1,110 @@
+"""End-to-end check against the mock APIs: auth, connect, schedule, publish, failure, cleanup."""
+import io, sys, time
+import httpx
+from PIL import Image
+
+B = "http://127.0.0.1:8080"
+c = httpx.Client(base_url=B, follow_redirects=True, timeout=60)
+fails = []
+def check(name, cond, extra=""):
+    print(("PASS " if cond else "FAIL ") + name + (f"  [{extra}]" if extra and not cond else ""))
+    if not cond: fails.append(name)
+
+def png(color, mode="RGBA"):
+    b = io.BytesIO(); Image.new(mode, (1080, 1350), color).save(b, "PNG"); return b.getvalue()
+
+check("unauthenticated API is rejected", c.get("/api/accounts").status_code == 401)
+check("state says setup needed", c.get("/api/state").json()["setup_needed"] is True)
+check("short password rejected", c.post("/api/setup", json={"password": "123"}).status_code == 400)
+check("setup works", c.post("/api/setup", json={"password": "correct-horse-1"}).status_code == 200)
+check("second setup blocked", c.post("/api/setup", json={"password": "another-pass-1"}).status_code == 403)
+c.post("/api/logout")
+check("wrong password rejected", c.post("/api/login", json={"password": "nope-nope-nope"}).status_code == 401)
+check("login works", c.post("/api/login", json={"password": "correct-horse-1"}).status_code == 200)
+
+r = c.get("/auth/meta/start")
+check("meta connect without app keys is refused", "err=" in str(r.url), str(r.url))
+c.post("/api/settings", json={"meta_app_id": "APP", "meta_app_secret": "SEC", "google_client_id": "GID", "google_client_secret": "GSEC"})
+s = c.get("/api/settings").json()
+check("secrets are not returned", "meta_app_secret" not in s and s["meta_app_secret_set"] is True)
+r = c.get("/auth/meta/start"); check("meta connect", "ok=" in str(r.url), str(r.url))
+r = c.get("/auth/google/start"); check("google connect", "ok=" in str(r.url), str(r.url))
+r = c.get("/auth/meta/callback", params={"code": "X", "state": "forged"})
+check("forged oauth state refused", "err=" in str(r.url))
+accs = c.get("/api/accounts").json()
+check("4 accounts stored (2 FB, 1 IG, 1 YT)", sorted(a["platform"] for a in accs) == ["facebook", "facebook", "instagram", "youtube"], str(accs))
+check("tokens never leave the server", all("token" not in a for a in accs))
+ig = next(a for a in accs if a["platform"] == "instagram")
+check("instagram inherits the page's brand", ig["brand"] == "Alien Music Lab")
+yt = next(a for a in accs if a["platform"] == "youtube")
+c.patch(f"/api/accounts/{yt['id']}", json={"brand": "Alien Music Lab"})
+fb = next(a for a in accs if a["external_id"] == "P1")
+bad = next(a for a in accs if a["external_id"] == "PBAD")
+
+# validation
+r = c.post("/api/posts", data={"account_ids": f"{yt['id']}", "scheduled_at": "now", "caption": "x"}, files=[("files", ("a.png", png("red"), "image/png"))])
+check("images to YouTube rejected", r.status_code == 400, r.text)
+r = c.post("/api/posts", data={"account_ids": f"{fb['id']}", "scheduled_at": "now"}, files=[("files", ("a.png", png("red"), "image/png")), ("files", ("v.mp4", b"0" * 5000, "video/mp4"))])
+check("mixed image+video rejected", r.status_code == 400, r.text)
+r = c.post("/api/posts", data={"account_ids": f"{fb['id']}", "scheduled_at": "now"}, files=[("files", ("a.txt", b"hi", "text/plain"))])
+check("unsupported file rejected", r.status_code == 400, r.text)
+r = c.post("/api/posts", data={"account_ids": f"{fb['id']}", "scheduled_at": "now", "urls": "http://127.0.0.1:9001/_dump"})
+check("non-media URL rejected", r.status_code == 400, r.text)
+import pathlib
+left = [p for p in pathlib.Path("tests/.tmp/media").iterdir()]
+check("rejected posts leave no files behind", left == [], str(left))
+
+# carousel -> FB + IG, published now
+r = c.post("/api/posts", data={"account_ids": f"{fb['id']},{ig['id']}", "scheduled_at": "now", "caption": "עובדה יומית"},
+           files=[("files", (f"{i}.png", png(col), "image/png")) for i, col in enumerate(["red", "green", "blue"])])
+check("carousel accepted", r.status_code == 200, r.text); car = r.json().get("id")
+# video -> FB + IG + YT
+r = c.post("/api/posts", data={"account_ids": f"{fb['id']},{ig['id']},{yt['id']}", "scheduled_at": "now", "caption": "סרטון חדש\nשורה שנייה", "yt_title": "My Short"},
+           files=[("files", ("clip.mp4", b"\x00" * 300_000, "video/mp4"))])
+check("video accepted", r.status_code == 200, r.text); vid = r.json().get("id")
+# future post: must NOT publish
+r = c.post("/api/posts", data={"account_ids": f"{fb['id']}", "scheduled_at": "2031-01-05T18:30", "caption": "future"}, files=[("files", ("a.jpg", png("white", "RGB"), "image/png"))])
+fut = r.json().get("id")
+# failing page
+r = c.post("/api/posts", data={"account_ids": f"{bad['id']}", "scheduled_at": "now", "caption": "will fail"}, files=[("files", ("a.png", png("black"), "image/png"))])
+badpost = r.json().get("id")
+
+thumb = next(p for p in c.get("/api/posts").json() if p["id"] == fut)["thumb"]
+anon = httpx.Client(base_url=B)
+r = anon.get(thumb); check("media URL is publicly fetchable as JPEG", r.status_code == 200 and r.content[:3] == b"\xff\xd8\xff", r.headers.get("content-type", ""))
+r = anon.get(thumb, headers={"Range": "bytes=0-9"}); check("media supports Range requests", r.status_code == 206 and len(r.content) == 10, str(r.status_code))
+check("path tricks get 404", anon.get("/m/" + "a" * 32 + "/..%2f..%2fpublisher.db").status_code == 404 and anon.get("/m/zz/0.jpg").status_code == 404)
+
+time.sleep(9)
+posts = {p["id"]: p for p in c.get("/api/posts").json()}
+st = lambda pid: sorted((t["platform"], t["status"]) for t in posts[pid]["targets"])
+check("carousel published to FB + IG", st(car) == [("facebook", "published"), ("instagram", "published")], str(posts[car]["targets"]))
+check("video published to FB + IG + YT", st(vid) == [("facebook", "published"), ("instagram", "published"), ("youtube", "published")], str(posts[vid]["targets"]))
+check("future post still pending", st(fut) == [("facebook", "pending")])
+t = posts[badpost]["targets"][0]
+check("failure is recorded with reason and queued for retry", t["status"] == "pending" and t["attempts"] == 1 and "Page is restricted" in (t["error"] or ""), str(t))
+check("published media deleted, pending media kept", posts[car]["thumb"] is None and posts[fut]["thumb"] is not None)
+urls = [t["result_url"] for t in posts[vid]["targets"]]
+check("result links recorded", any("youtu.be/YTVID" in u for u in urls) and any("facebook.com/reel/" in u for u in urls) and any("instagram.com/p/" in u for u in urls), str(urls))
+
+d = httpx.get("http://127.0.0.1:9001/_dump").json()
+log = d["log"]
+ig_calls = [x for x in log if x[0] == "IG1"]
+check("IG carousel: 3 children + CAROUSEL container + publish", sum(1 for x in ig_calls if x[2].get("is_carousel_item") == "true") == 3 and any(x[2].get("media_type") == "CAROUSEL" and x[2]["children"].count(",") == 2 for x in ig_calls))
+check("IG reel container created", any(x[2].get("media_type") == "REELS" and x[2]["caption"].startswith("סרטון") for x in ig_calls))
+check("FB multi-photo post has 3 attachments", any(x[0] == "P1" and x[1] == "feed" and len([k for k in x[2] if k.startswith("attached_media")]) == 3 for x in log))
+check("FB reel start/upload/finish", [x[2].get("upload_phase") for x in log if x[1] == "video_reels"] == ["start", "finish"] and any(x[0] == "rupload" and x[2]["auth"] == "OAuth " for x in log))
+yts = [x for x in log if x[0] == "youtube"]
+check("YouTube upload: title, public, full file", yts[0][2] == {"title": "My Short", "privacy": "public", "len": "300000"} and yts[1][2]["bytes"] == 300000, str(yts))
+check("Meta fetched every media URL successfully", d["fetched"] and all(s in (200, 206) for _, s, _ in d["fetched"]), str(d["fetched"][:3]))
+
+# edit + delete
+check("reschedule pending post", c.patch(f"/api/posts/{fut}", json={"scheduled_at": "2031-02-01T09:00"}).status_code == 200)
+p = next(p for p in c.get("/api/posts").json() if p["id"] == fut)
+check("time stored as UTC of Israel time (09:00 IST = 07:00Z)", p["scheduled_at"] == "2031-02-01T07:00:00Z", p["scheduled_at"])
+check("editing a published post refused", c.patch(f"/api/posts/{car}", json={"caption": "x"}).status_code == 400)
+check("retry refused for non-failed target", c.post(f"/api/targets/{posts[car]['targets'][0]['id']}/retry").status_code == 400)
+check("delete post", c.delete(f"/api/posts/{fut}").status_code == 200 and anon.get(thumb).status_code == 404)
+check("index and legal pages served", all(anon.get(p).status_code == 200 for p in ("/", "/privacy", "/terms", "/health")))
+print("\nFAILED: " + ", ".join(fails) if fails else "\nALL PASSED")
+sys.exit(1 if fails else 0)

@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>לוח העלאות</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Hebrew:wght@400;500;600&family=Karantina:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --paper:#ECEAF4; --sheet:#FBFAFE; --ink:#1D1B3A; --mute:#6B6890; --line:#D5D1E6;
+  --go:#4B3BFF; --ok:#0E9F7A; --bad:#E0364F; --wait:#C98A00; --busy:#4B3BFF;
+  --display:"Karantina","IBM Plex Sans Hebrew",sans-serif;
+  --body:"IBM Plex Sans Hebrew",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--paper);color:var(--ink);font:400 16px/1.5 var(--body)}
+button,input,textarea,select{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--go);outline-offset:2px}
+[hidden]{display:none!important}
+
+.top{display:flex;align-items:flex-end;gap:28px;padding:18px 28px 0;flex-wrap:wrap}
+.brandmark{font:700 46px/0.9 var(--display);letter-spacing:.5px;margin:0}
+.tabs{display:flex;gap:4px;flex:1}
+.tab{background:none;border:0;padding:10px 16px;border-radius:10px 10px 0 0;cursor:pointer;color:var(--mute);font-weight:500}
+.tab[aria-selected="true"]{background:var(--sheet);color:var(--ink)}
+.quiet{background:none;border:0;color:var(--mute);cursor:pointer;padding:10px 4px;text-decoration:underline}
+main{background:var(--sheet);min-height:calc(100vh - 78px);padding:24px 28px 60px}
+
+.btn{background:var(--go);color:#fff;border:0;border-radius:10px;padding:11px 20px;font-weight:600;cursor:pointer}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.ghost{background:none;color:var(--ink);border:1.5px solid var(--line)}
+.btn.small{padding:6px 12px;font-size:14px;border-radius:8px}
+.btn.danger{background:none;color:var(--bad);border:1.5px solid var(--bad)}
+
+.flash{padding:12px 16px;border-radius:10px;margin-bottom:18px;font-weight:500}
+.flash.ok{background:#DDF4EC;color:#075E48}
+.flash.err{background:#FBE0E4;color:#8E1228}
+
+/* board */
+.weekbar{display:flex;align-items:center;gap:12px;margin-bottom:18px;flex-wrap:wrap}
+.weekbar h2{font:700 34px/1 var(--display);margin:0 8px 0 0}
+.week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:10px}
+.day{min-height:300px;border-top:3px solid var(--line);padding-top:8px}
+.day.today{border-top-color:var(--go)}
+.dayhead{display:flex;align-items:baseline;gap:8px;margin-bottom:10px}
+.daynum{font:700 44px/0.85 var(--display)}
+.day.today .daynum{color:var(--go)}
+.dayname{color:var(--mute);font-size:14px}
+.ticket{display:block;width:100%;text-align:start;background:#fff;border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px;cursor:pointer}
+.ticket:hover{border-color:var(--ink)}
+.ticket.past{background:transparent}
+.ttime{font:700 30px/0.9 var(--display)}
+.tkind{color:var(--mute);font-size:13px;margin-inline-start:6px}
+.tcap{font-size:13.5px;line-height:1.35;margin:6px 0 8px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.tthumb{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px;margin-top:6px;display:block}
+.brow{display:flex;align-items:center;gap:6px;font-size:12.5px;margin-top:3px}
+.bname{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--mute)}
+.pill{font-size:11.5px;font-weight:600;padding:1px 7px;border-radius:99px;border:1.5px solid currentColor;direction:ltr}
+.pill.pending{color:var(--wait)} .pill.processing{color:var(--busy)}
+.pill.published{color:#fff;background:var(--ok);border-color:var(--ok)}
+.pill.failed{color:#fff;background:var(--bad);border-color:var(--bad)}
+.empty{color:var(--mute);font-size:14px;padding:6px 0}
+.legend{display:flex;gap:14px;color:var(--mute);font-size:13px;margin-inline-start:auto;flex-wrap:wrap}
+
+/* forms */
+.form{max-width:760px;display:grid;gap:20px}
+.field>label,.field>.lab{display:block;font-weight:600;margin-bottom:6px}
+.hint{color:var(--mute);font-size:14px;margin:4px 0 0}
+input[type=text],input[type=password],input[type=date],input[type=time],textarea{width:100%;background:#fff;border:1.5px solid var(--line);border-radius:10px;padding:10px 12px}
+textarea{min-height:120px;resize:vertical}
+.drop{border:2px dashed var(--line);border-radius:14px;padding:26px;text-align:center;background:#fff;cursor:pointer}
+.drop.over{border-color:var(--go);background:#F1EFFF}
+.files{list-style:none;margin:10px 0 0;padding:0;font-size:14px}
+.files li{display:flex;gap:8px;align-items:center;padding:4px 0}
+.files button{border:0;background:none;color:var(--bad);cursor:pointer}
+.dest{border:1.5px solid var(--line);border-radius:12px;background:#fff}
+.destrow{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.destrow:last-child{border-bottom:0}
+.destrow strong{flex:1;min-width:140px}
+.chk{display:inline-flex;align-items:center;gap:6px;border:1.5px solid var(--line);border-radius:99px;padding:4px 12px;cursor:pointer;font-size:14px;user-select:none}
+.chk:has(input:checked){background:var(--ink);border-color:var(--ink);color:#fff}
+.chk input{position:absolute;opacity:0;pointer-events:none}
+.chk:has(input:focus-visible){outline:3px solid var(--go);outline-offset:2px}
+.when{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.when input{width:auto}
+progress{width:100%;height:10px}
+
+/* accounts + settings */
+.acct{border:1.5px solid var(--line);border-radius:12px;background:#fff;margin-bottom:12px;max-width:760px}
+.acct header{display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
+.acct header input{font-weight:600;border-color:transparent;padding:6px 8px}
+.acct header input:hover,.acct header input:focus{border-color:var(--line)}
+.acct li{display:flex;gap:10px;align-items:center;padding:8px 14px}
+.acct ul{list-style:none;margin:0;padding:4px 0}
+.plat{font-size:12px;font-weight:600;border:1.5px solid var(--ink);border-radius:6px;padding:0 6px;direction:ltr}
+.copy{display:flex;gap:8px;align-items:center;background:#fff;border:1.5px solid var(--line);border-radius:10px;padding:6px 6px 6px 12px;direction:ltr;font-size:14px}
+.copy code{flex:1;overflow:auto;white-space:nowrap}
+section h3{font:700 30px/1 var(--display);margin:28px 0 12px}
+section h3:first-child{margin-top:0}
+.actions{display:flex;gap:10px;flex-wrap:wrap}
+
+/* dialog */
+dialog{border:0;border-radius:16px;padding:0;width:min(560px,92vw);color:var(--ink);background:var(--sheet)}
+dialog::backdrop{background:rgba(29,27,58,.45)}
+.dlg{padding:22px 24px;display:grid;gap:14px}
+.dlg h3{font:700 34px/1 var(--display);margin:0}
+.dcap{white-space:pre-wrap;overflow-wrap:anywhere;background:#fff;border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;max-height:180px;overflow:auto;font-size:14.5px}
+.trow{display:grid;grid-template-columns:auto 1fr auto;gap:8px 10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.terr{grid-column:1/-1;color:var(--bad);font-size:13.5px;overflow-wrap:anywhere}
+.tnote{grid-column:1/-1;color:var(--wait);font-size:13.5px}
+
+/* auth */
+.gate{max-width:380px;margin:12vh auto 0;display:grid;gap:14px;padding:0 20px}
+.gate h1{font:700 64px/0.9 var(--display);margin:0}
+
+@media (max-width:900px){
+  .top{padding:14px 16px 0;gap:10px}
+  main{padding:18px 16px 60px}
+  .week{grid-template-columns:1fr}
+  .day{min-height:0;display:grid;grid-template-columns:64px 1fr;gap:0 12px}
+  .dayhead{flex-direction:column;gap:0}
+  .daybody{min-width:0}
+}
+@media (prefers-reduced-motion:no-preference){.ticket{transition:border-color .12s}}
+</style>
+</head>
+<body>
+
+<div id="gate" class="gate" hidden>
+  <h1>לוח העלאות</h1>
+  <p id="gateText"></p>
+  <form id="gateForm" style="display:grid;gap:12px">
+    <input type="password" id="gatePass" autocomplete="current-password" aria-label="סיסמה" placeholder="סיסמה" required>
+    <button class="btn" id="gateBtn"></button>
+    <div id="gateErr" class="flash err" hidden></div>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <div class="top">
+    <h1 class="brandmark">לוח העלאות</h1>
+    <div class="tabs" role="tablist">
+      <button class="tab" role="tab" data-tab="board">הלוח</button>
+      <button class="tab" role="tab" data-tab="new">פוסט חדש</button>
+      <button class="tab" role="tab" data-tab="accounts">חשבונות</button>
+      <button class="tab" role="tab" data-tab="settings">הגדרות</button>
+    </div>
+    <button class="quiet" id="logout">התנתק</button>
+  </div>
+  <main>
+    <div id="flash" class="flash" hidden></div>
+
+    <section id="tab-board" hidden>
+      <div class="weekbar">
+        <h2 id="weekTitle"></h2>
+        <button class="btn ghost small" id="prevWeek">השבוע הקודם</button>
+        <button class="btn ghost small" id="thisWeek">היום</button>
+        <button class="btn ghost small" id="nextWeek">השבוע הבא</button>
+        <div class="legend">
+          <span><span class="pill pending">FB</span> ממתין</span>
+          <span><span class="pill processing">FB</span> מתפרסם</span>
+          <span><span class="pill published">FB</span> פורסם</span>
+          <span><span class="pill failed">FB</span> נכשל</span>
+        </div>
+      </div>
+      <div class="week" id="week"></div>
+    </section>
+
+    <section id="tab-new" hidden>
+      <form class="form" id="postForm">
+        <div class="field">
+          <span class="lab">מדיה</span>
+          <div class="drop" id="drop" tabindex="0" role="button">גרור לכאן סרטון או תמונות, או לחץ לבחירה<br><span class="hint">סרטון אחד, או עד 10 תמונות לקרוסלה</span></div>
+          <input type="file" id="fileInput" multiple accept="image/*,video/*" hidden>
+          <ul class="files" id="fileList"></ul>
+        </div>
+        <div class="field">
+          <label for="urls">או קישורים ישירים לקבצים</label>
+          <textarea id="urls" style="min-height:64px;direction:ltr" placeholder="https://..."></textarea>
+          <p class="hint">קישור אחד בכל שורה. הקובץ יורד עכשיו ונמחק אחרי הפרסום.</p>
+        </div>
+        <div class="field">
+          <label for="caption">כיתוב</label>
+          <textarea id="caption"></textarea>
+        </div>
+        <div class="field" id="ytField" hidden>
+          <label for="ytTitle">כותרת ליוטיוב</label>
+          <input type="text" id="ytTitle" maxlength="100">
+          <p class="hint">עד 100 תווים. הכיתוב ישמש כתיאור הסרטון.</p>
+        </div>
+        <div class="field">
+          <span class="lab">לאן לפרסם</span>
+          <div class="dest" id="dest"></div>
+        </div>
+        <div class="field">
+          <span class="lab">מתי</span>
+          <div class="when">
+            <input type="date" id="date" aria-label="תאריך">
+            <input type="time" id="time" aria-label="שעה">
+            <label class="chk"><input type="checkbox" id="nowChk">פרסם עכשיו</label>
+          </div>
+          <p class="hint">שעון ישראל.</p>
+        </div>
+        <progress id="prog" max="100" value="0" hidden></progress>
+        <div class="actions"><button class="btn" id="submitBtn">תזמן פוסט</button></div>
+      </form>
+    </section>
+
+    <section id="tab-accounts" hidden>
+      <div class="actions" style="margin-bottom:20px">
+        <a class="btn" href="/auth/meta/start">חבר פייסבוק ואינסטגרם</a>
+        <a class="btn" href="/auth/google/start">חבר ערוץ יוטיוב</a>
+      </div>
+      <p class="hint" style="margin-bottom:16px">חשבונות עם אותו שם מותג מוצגים יחד בטופס הפוסט. כדי לצרף ערוץ יוטיוב לעמוד, תן לו את אותו שם מותג.</p>
+      <div id="acctList"></div>
+    </section>
+
+    <section id="tab-settings" hidden>
+      <form class="form" id="settingsForm">
+        <h3>Meta</h3>
+        <div class="field"><label for="meta_app_id">App ID</label><input type="text" id="meta_app_id" style="direction:ltr"></div>
+        <div class="field"><label for="meta_app_secret">App Secret</label><input type="password" id="meta_app_secret" autocomplete="off" style="direction:ltr"><p class="hint" id="meta_secret_hint"></p></div>
+        <div class="field"><span class="lab">כתובת להדבקה ב-Valid OAuth Redirect URIs</span><div class="copy"><code id="meta_redirect"></code><button type="button" class="btn ghost small" data-copy="meta_redirect">העתק</button></div></div>
+        <div class="field"><span class="lab">Privacy Policy URL</span><div class="copy"><code id="privacy_url"></code><button type="button" class="btn ghost small" data-copy="privacy_url">העתק</button></div></div>
+        <div class="field"><span class="lab">Terms of Service URL</span><div class="copy"><code id="terms_url"></code><button type="button" class="btn ghost small" data-copy="terms_url">העתק</button></div></div>
+        <h3>Google</h3>
+        <div class="field"><label for="google_client_id">Client ID</label><input type="text" id="google_client_id" style="direction:ltr"></div>
+        <div class="field"><label for="google_client_secret">Client Secret</label><input type="password" id="google_client_secret" autocomplete="off" style="direction:ltr"><p class="hint" id="google_secret_hint"></p></div>
+        <div class="field"><span class="lab">כתובת להדבקה ב-Authorized redirect URIs</span><div class="copy"><code id="google_redirect"></code><button type="button" class="btn ghost small" data-copy="google_redirect">העתק</button></div></div>
+        <div class="actions"><button class="btn">שמור הגדרות</button></div>
+      </form>
+    </section>
+  </main>
+</div>
+
+<dialog id="dlg"><div class="dlg" id="dlgBody"></div></dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+const el = (tag, attrs = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') n.className = v; else if (k === 'text') n.textContent = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else if (v !== false && v != null) n.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) n.append(k);
+  return n;
+};
+async function api(path, opts = {}) {
+  if (opts.json) { opts.body = JSON.stringify(opts.json); opts.headers = {'Content-Type': 'application/json'}; }
+  const r = await fetch(path, opts);
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401 && !path.includes('/login')) { location.reload(); throw new Error('לא מחובר'); }
+  if (!r.ok) throw new Error(d.error || ('שגיאה ' + r.status));
+  return d;
+}
+function flash(msg, ok) {
+  const f = $('#flash'); f.textContent = msg; f.className = 'flash ' + (ok ? 'ok' : 'err'); f.hidden = false;
+  window.scrollTo({top: 0}); if (ok) setTimeout(() => f.hidden = true, 6000);
+}
+
+/* ---- time helpers (everything shown in Israel time) ---- */
+const TZ = 'Asia/Jerusalem';
+const dayKey = d => new Intl.DateTimeFormat('en-CA', {timeZone: TZ}).format(d);
+const hhmm = d => new Intl.DateTimeFormat('he-IL', {timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false}).format(d);
+const keyToDate = k => new Date(k + 'T12:00:00Z');
+const addDays = (k, n) => { const d = keyToDate(k); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const DAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+const PLAT = {facebook: 'FB', instagram: 'IG', youtube: 'YT'};
+const STATUS = {pending: 'ממתין', processing: 'מתפרסם', published: 'פורסם', failed: 'נכשל'};
+let weekStart = (() => { const k = dayKey(new Date()); return addDays(k, -keyToDate(k).getUTCDay()); })();
+
+/* ---- gate ---- */
+let gateMode = 'login';
+async function boot() {
+  const s = await api('/api/state');
+  if (s.logged_in) return startApp();
+  gateMode = s.setup_needed ? 'setup' : 'login';
+  $('#gateText').textContent = s.setup_needed ? 'כניסה ראשונה: בחר סיסמה של 8 תווים לפחות. היא תידרש בכל כניסה.' : 'הזן סיסמה כדי להיכנס.';
+  $('#gateBtn').textContent = s.setup_needed ? 'קבע סיסמה והיכנס' : 'היכנס';
+  $('#gatePass').autocomplete = s.setup_needed ? 'new-password' : 'current-password';
+  $('#gate').hidden = false;
+}
+$('#gateForm').addEventListener('submit', async e => {
+  e.preventDefault(); $('#gateErr').hidden = true;
+  try { await api('/api/' + gateMode, {method: 'POST', json: {password: $('#gatePass').value}}); $('#gate').hidden = true; startApp(); }
+  catch (err) { $('#gateErr').textContent = err.message; $('#gateErr').hidden = false; }
+});
+$('#logout').addEventListener('click', async () => { await api('/api/logout', {method: 'POST'}); location.reload(); });
+
+/* ---- tabs ---- */
+let accounts = [], timer = null;
+function show(tab) {
+  document.querySelectorAll('.tab').forEach(t => t.setAttribute('aria-selected', t.dataset.tab === tab));
+  ['board', 'new', 'accounts', 'settings'].forEach(t => $('#tab-' + t).hidden = t !== tab);
+  clearInterval(timer);
+  if (tab === 'board') { loadBoard(); timer = setInterval(loadBoard, 15000); }
+  if (tab === 'new') renderDest();
+  if (tab === 'accounts') loadAccounts();
+  if (tab === 'settings') loadSettings();
+}
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => show(t.dataset.tab)));
+async function startApp() {
+  $('#app').hidden = false;
+  accounts = await api('/api/accounts');
+  const p = new URLSearchParams(location.search);
+  if (p.get('ok')) flash(p.get('ok'), true);
+  if (p.get('err')) flash(p.get('err'), false);
+  const tab = p.get('tab') || (accounts.length ? 'board' : 'settings');
+  history.replaceState(null, '', '/');
+  resetWhen(); show(tab);
+}
+
+/* ---- board ---- */
+let boardPosts = [];
+async function loadBoard() {
+  const from = keyToDate(addDays(weekStart, -1)).toISOString().slice(0, 19) + 'Z';
+  const to = keyToDate(addDays(weekStart, 8)).toISOString().slice(0, 19) + 'Z';
+  try { boardPosts = await api(`/api/posts?start=${from}&end=${to}`); } catch (e) { return; }
+  renderBoard();
+}
+function renderBoard() {
+  const today = dayKey(new Date()), now = Date.now(), week = $('#week');
+  const last = addDays(weekStart, 6);
+  const fmt = k => keyToDate(k).getUTCDate() + '.' + (keyToDate(k).getUTCMonth() + 1);
+  $('#weekTitle').textContent = fmt(weekStart) + ' עד ' + fmt(last);
+  week.replaceChildren();
+  for (let i = 0; i < 7; i++) {
+    const k = addDays(weekStart, i);
+    const posts = boardPosts.filter(p => dayKey(new Date(p.scheduled_at)) === k);
+    const body = el('div', {class: 'daybody'});
+    if (!posts.length) body.append(el('div', {class: 'empty', text: 'אין פוסטים'}));
+    for (const p of posts) body.append(ticket(p, now));
+    week.append(el('div', {class: 'day' + (k === today ? ' today' : '')},
+      el('div', {class: 'dayhead'}, el('span', {class: 'daynum', text: keyToDate(k).getUTCDate()}), el('span', {class: 'dayname', text: DAYS[i]})), body));
+  }
+}
+const kindLabel = p => p.kind === 'video' ? 'סרטון' : (p.count > 1 ? `קרוסלה, ${p.count} תמונות` : 'תמונה');
+function byBrand(targets) { const m = new Map(); for (const t of targets) { if (!m.has(t.brand)) m.set(t.brand, []); m.get(t.brand).push(t); } return m; }
+function ticket(p, now) {
+  const done = p.targets.every(t => t.status === 'published');
+  const t = el('button', {class: 'ticket' + (done ? ' past' : ''), onclick: () => openPost(p.id)},
+    el('span', {class: 'ttime', text: hhmm(new Date(p.scheduled_at))}), el('span', {class: 'tkind', text: kindLabel(p)}));
+  if (p.thumb) t.append(el('img', {class: 'tthumb', src: p.thumb, alt: '', loading: 'lazy'}));
+  if (p.caption) t.append(el('div', {class: 'tcap', text: p.caption}));
+  for (const [brand, ts] of byBrand(p.targets)) {
+    const row = el('div', {class: 'brow'}, el('span', {class: 'bname', text: brand}));
+    for (const x of ts) row.append(el('span', {class: 'pill ' + x.status, title: STATUS[x.status], text: PLAT[x.platform]}));
+    t.append(row);
+  }
+  return t;
+}
+$('#prevWeek').onclick = () => { weekStart = addDays(weekStart, -7); loadBoard(); };
+$('#nextWeek').onclick = () => { weekStart = addDays(weekStart, 7); loadBoard(); };
+$('#thisWeek').onclick = () => { const k = dayKey(new Date()); weekStart = addDays(k, -keyToDate(k).getUTCDay()); loadBoard(); };
+
+function openPost(id) {
+  const p = boardPosts.find(x => x.id === id); if (!p) return;
+  const d = new Date(p.scheduled_at), body = $('#dlgBody');
+  const editable = p.targets.every(t => t.status === 'pending');
+  body.replaceChildren(
+    el('h3', {text: `${DAYS[keyToDate(dayKey(d)).getUTCDay()]} ${hhmm(d)}`}),
+    el('div', {class: 'hint', text: kindLabel(p) + (p.yt_title ? ' | כותרת יוטיוב: ' + p.yt_title : '')}),
+    p.caption ? el('div', {class: 'dcap', text: p.caption}) : null);
+  const list = el('div');
+  for (const t of p.targets) {
+    const row = el('div', {class: 'trow'},
+      el('span', {class: 'pill ' + t.status, text: PLAT[t.platform]}),
+      el('span', {text: `${t.brand} (${STATUS[t.status]})`}),
+      t.status === 'published' && t.result_url && t.result_url.startsWith('http') ? el('a', {href: t.result_url, target: '_blank', rel: 'noopener', text: 'פתח פוסט'})
+        : t.status === 'failed' ? el('button', {class: 'btn small', text: 'נסה שוב', onclick: async () => { try { await api(`/api/targets/${t.id}/retry`, {method: 'POST'}); $('#dlg').close(); loadBoard(); } catch (e) { flash(e.message); $('#dlg').close(); } }})
+        : el('span'));
+    if (t.error && t.status !== 'published') row.append(el('div', {class: 'terr', text: (t.status === 'pending' ? `ניסיון ${t.attempts} נכשל, ינסה שוב: ` : '') + t.error}));
+    if (t.error && t.status === 'published') row.append(el('div', {class: 'tnote', text: t.error}));
+    list.append(row);
+  }
+  body.append(list);
+  const actions = el('div', {class: 'actions'});
+  if (editable) {
+    const di = el('input', {type: 'date', value: dayKey(d), 'aria-label': 'תאריך'}), ti = el('input', {type: 'time', value: hhmm(d), 'aria-label': 'שעה'});
+    body.append(el('div', {class: 'when'}, di, ti, el('button', {class: 'btn small', text: 'שנה מועד', onclick: async () => {
+      try { await api('/api/posts/' + id, {method: 'PATCH', json: {scheduled_at: di.value + 'T' + ti.value}}); $('#dlg').close(); loadBoard(); } catch (e) { flash(e.message); $('#dlg').close(); } }})));
+  }
+  let armed = false;
+  const del = el('button', {class: 'btn danger small', text: 'מחק פוסט', onclick: async () => {
+    if (!armed) { armed = true; del.textContent = 'לחץ שוב למחיקה'; return; }
+    try { await api('/api/posts/' + id, {method: 'DELETE'}); $('#dlg').close(); loadBoard(); } catch (e) { flash(e.message); $('#dlg').close(); } }});
+  actions.append(del, el('button', {class: 'btn ghost small', text: 'סגור', onclick: () => $('#dlg').close()}));
+  body.append(el('p', {class: 'hint', text: 'מחיקה מסירה את הפוסט מהלוח בלבד. פוסט שכבר עלה נשאר ברשת.'}), actions);
+  $('#dlg').showModal();
+}
+$('#dlg').addEventListener('click', e => { if (e.target === $('#dlg')) $('#dlg').close(); });
+
+/* ---- new post ---- */
+let picked = [];
+const isVideo = f => f.type.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/i.test(f.name);
+function renderFiles() {
+  const ul = $('#fileList'); ul.replaceChildren();
+  picked.forEach((f, i) => ul.append(el('li', {}, el('span', {text: `${f.name} (${(f.size / 1048576).toFixed(1)}MB)`}), el('button', {type: 'button', text: 'הסר', onclick: () => { picked.splice(i, 1); renderFiles(); }}))));
+  syncYt();
+}
+function addFiles(list) { picked.push(...list); renderFiles(); }
+const drop = $('#drop');
+drop.addEventListener('click', () => $('#fileInput').click());
+drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#fileInput').click(); } });
+$('#fileInput').addEventListener('change', e => { addFiles([...e.target.files]); e.target.value = ''; });
+['dragover', 'dragenter'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => addFiles([...e.dataTransfer.files]));
+
+function renderDest() {
+  const box = $('#dest'); box.replaceChildren();
+  if (!accounts.length) { box.append(el('div', {class: 'destrow'}, el('span', {text: 'עוד לא חוברו חשבונות. חבר אותם בלשונית "חשבונות".'}))); return; }
+  const brands = new Map();
+  for (const a of accounts) { if (!brands.has(a.brand)) brands.set(a.brand, []); brands.get(a.brand).push(a); }
+  for (const [brand, list] of brands) {
+    const row = el('div', {class: 'destrow'}, el('strong', {text: brand}));
+    for (const a of list.sort((x, y) => x.platform.localeCompare(y.platform)))
+      row.append(el('label', {class: 'chk', title: a.name}, el('input', {type: 'checkbox', value: a.id, 'data-platform': a.platform, onchange: syncYt}), PLAT[a.platform]));
+    row.append(el('button', {type: 'button', class: 'quiet', text: 'הכול', onclick: () => { row.querySelectorAll('input').forEach(i => i.checked = true); syncYt(); }}));
+    box.append(row);
+  }
+}
+function syncYt() { $('#ytField').hidden = !document.querySelector('#dest input[data-platform=youtube]:checked'); }
+function resetWhen() {
+  const d = new Date(Date.now() + 3600e3); d.setMinutes(0, 0, 0);
+  $('#date').value = dayKey(d); $('#time').value = hhmm(d);
+}
+$('#nowChk').addEventListener('change', e => { $('#date').disabled = $('#time').disabled = e.target.checked; $('#submitBtn').textContent = e.target.checked ? 'פרסם עכשיו' : 'תזמן פוסט'; });
+$('#postForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const ids = [...document.querySelectorAll('#dest input:checked')].map(i => i.value);
+  if (!ids.length) return flash('בחר לפחות יעד אחד');
+  if (!picked.length && !$('#urls').value.trim()) return flash('צרף קובץ או הדבק קישור');
+  const fd = new FormData();
+  picked.forEach(f => fd.append('files', f));
+  fd.append('urls', $('#urls').value); fd.append('caption', $('#caption').value); fd.append('yt_title', $('#ytTitle').value);
+  fd.append('account_ids', ids.join(','));
+  const now = $('#nowChk').checked;
+  fd.append('scheduled_at', now ? 'now' : $('#date').value + 'T' + $('#time').value);
+  const xhr = new XMLHttpRequest(), btn = $('#submitBtn'), prog = $('#prog');
+  btn.disabled = true; prog.hidden = false; prog.value = 0;
+  xhr.upload.onprogress = ev => { if (ev.lengthComputable) prog.value = ev.loaded / ev.total * 100; };
+  xhr.onloadend = () => {
+    btn.disabled = false; prog.hidden = true;
+    let d = {}; try { d = JSON.parse(xhr.responseText); } catch (_) {}
+    if (xhr.status === 200) {
+      picked = []; renderFiles(); $('#urls').value = ''; $('#caption').value = ''; $('#ytTitle').value = '';
+      if (!now) { const k = $('#date').value; weekStart = addDays(k, -keyToDate(k).getUTCDay()); }
+      show('board'); flash(now ? 'הפוסט נכנס לתור ויתפרסם תוך דקה' : 'הפוסט תוזמן', true);
+    } else flash(d.error || 'ההעלאה נכשלה (' + xhr.status + ')');
+  };
+  xhr.open('POST', '/api/posts'); xhr.send(fd);
+});
+
+/* ---- accounts ---- */
+async function loadAccounts() {
+  accounts = await api('/api/accounts');
+  const box = $('#acctList'); box.replaceChildren();
+  if (!accounts.length) { box.append(el('p', {class: 'empty', text: 'עוד לא חוברו חשבונות. מלא קודם את פרטי האפליקציות בלשונית "הגדרות".'})); return; }
+  const brands = new Map();
+  for (const a of accounts) { if (!brands.has(a.brand)) brands.set(a.brand, []); brands.get(a.brand).push(a); }
+  for (const [brand, list] of brands) {
+    const ul = el('ul');
+    for (const a of list) {
+      const inp = el('input', {type: 'text', value: a.brand, 'aria-label': 'שם מותג', style: 'max-width:200px'});
+      inp.addEventListener('change', async () => { try { await api('/api/accounts/' + a.id, {method: 'PATCH', json: {brand: inp.value}}); loadAccounts(); } catch (e) { flash(e.message); } });
+      let armed = false;
+      const rm = el('button', {class: 'quiet', text: 'נתק', onclick: async () => { if (!armed) { armed = true; rm.textContent = 'לחץ שוב לניתוק'; return; } await api('/api/accounts/' + a.id, {method: 'DELETE'}); loadAccounts(); }});
+      ul.append(el('li', {}, el('span', {class: 'plat', text: PLAT[a.platform]}), el('span', {text: a.name, style: 'flex:1'}), el('span', {class: 'hint', text: 'מותג:', style: 'margin:0'}), inp, rm));
+    }
+    box.append(el('div', {class: 'acct'}, el('header', {}, el('strong', {text: brand})), ul));
+  }
+}
+
+/* ---- settings ---- */
+async function loadSettings() {
+  const s = await api('/api/settings');
+  for (const k of ['meta_app_id', 'google_client_id']) $('#' + k).value = s[k] || '';
+  for (const k of ['meta_redirect', 'google_redirect', 'privacy_url', 'terms_url']) $('#' + k).textContent = s[k];
+  $('#meta_secret_hint').textContent = s.meta_app_secret_set ? 'שמור. השאר ריק כדי לא לשנות.' : 'עוד לא הוזן.';
+  $('#google_secret_hint').textContent = s.google_client_secret_set ? 'שמור. השאר ריק כדי לא לשנות.' : 'עוד לא הוזן.';
+}
+$('#settingsForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const json = {}; for (const k of ['meta_app_id', 'meta_app_secret', 'google_client_id', 'google_client_secret']) json[k] = $('#' + k).value;
+  try { await api('/api/settings', {method: 'POST', json}); $('#meta_app_secret').value = $('#google_client_secret').value = ''; await loadSettings(); flash('ההגדרות נשמרו', true); }
+  catch (err) { flash(err.message); }
+});
+document.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('#' + b.dataset.copy).textContent); b.textContent = 'הועתק'; setTimeout(() => b.textContent = 'העתק', 1500); } catch (_) {}
+}));
+
+boot();
+</script>
+</body>
+</html>

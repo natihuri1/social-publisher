@@ -1,0 +1,7 @@
+fastapi==0.136.0
+uvicorn==0.54.0
+httpx==0.28.1
+python-multipart==0.0.32
+itsdangerous==2.2.0
+pillow>=11,<14
+tzdata
