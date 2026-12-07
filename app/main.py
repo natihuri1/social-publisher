@@ -10,14 +10,14 @@ import secrets
 import shutil
 import socket
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode, urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from PIL import Image, ImageOps
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -656,6 +656,208 @@ def retry_target(target_id: int, request: Request):
         raise HTTPException(400, "קובצי המדיה כבר נמחקו. צור את הפוסט מחדש.")
     db.ex("UPDATE targets SET status='pending', attempts=0, next_try_at=NULL, error=NULL WHERE id=?", (target_id,))
     return {"ok": True}
+
+
+# ------------------------------------------------------- MCP connector
+# A minimal Streamable-HTTP MCP server so Claude can queue posts the way it used to through a
+# third-party connector. Stateless JSON responses; the secret in the path is the only credential.
+
+MCP_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+MCP_INSTRUCTIONS = (
+    "Publishing queue for the owner's own channels (Facebook Pages, Instagram, YouTube). "
+    "Call list_channels first: channel names and platforms must match exactly. "
+    "schedule_post takes public media URLs (one video, or 1-10 images for a carousel); the server "
+    "downloads them immediately, so a link only has to be valid at call time. Times are "
+    "Asia/Jerusalem local time, 'YYYY-MM-DDTHH:MM', or 'now'. Publishing is public and cannot be "
+    "undone from here: schedule only what the owner approved, then confirm with get_post_status."
+)
+MCP_TOOLS = [
+    {
+        "name": "list_channels",
+        "title": "List channels",
+        "description": "List the connected channels (brands) and which platforms each one has.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "schedule_post",
+        "title": "Schedule or publish a post",
+        "description": (
+            "Queue a post for one channel on one or more platforms. Media: exactly one video URL, or "
+            "1-10 image URLs (carousel). YouTube accepts video only. publish_at is Asia/Jerusalem "
+            "local time 'YYYY-MM-DDTHH:MM', or 'now' to publish within a minute."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "channel": {"type": "string", "description": "Channel name exactly as list_channels returns it"},
+                "platforms": {"type": "array", "items": {"type": "string", "enum": ["facebook", "instagram", "youtube"]}, "minItems": 1},
+                "media_urls": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 10},
+                "caption": {"type": "string"},
+                "youtube_title": {"type": "string", "description": "Required when YouTube is a target; max 100 characters"},
+                "publish_at": {"type": "string", "description": "'YYYY-MM-DDTHH:MM' in Asia/Jerusalem, or 'now'"},
+            },
+            "required": ["channel", "platforms", "media_urls", "caption", "publish_at"],
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True},
+    },
+    {
+        "name": "get_post_status",
+        "title": "Get post status",
+        "description": "Status of one queued post per platform: pending, processing, published (with link) or failed (with reason).",
+        "inputSchema": {"type": "object", "properties": {"post_id": {"type": "integer"}}, "required": ["post_id"], "additionalProperties": False},
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "list_posts",
+        "title": "List posts",
+        "description": "Posts scheduled between two Asia/Jerusalem dates (inclusive), with per-platform status.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"from_date": {"type": "string", "description": "YYYY-MM-DD"}, "to_date": {"type": "string", "description": "YYYY-MM-DD"}},
+            "required": ["from_date", "to_date"],
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "cancel_post",
+        "title": "Cancel a pending post",
+        "description": "Remove a post that has not started publishing. Cannot unpublish something already live.",
+        "inputSchema": {"type": "object", "properties": {"post_id": {"type": "integer"}}, "required": ["post_id"], "additionalProperties": False},
+        "annotations": {"readOnlyHint": False, "destructiveHint": True},
+    },
+]
+
+
+def _local(iso_utc: str) -> str:
+    return datetime.fromisoformat(iso_utc.replace("Z", "+00:00")).astimezone(TZ).strftime("%Y-%m-%dT%H:%M")
+
+
+def _post_view(post_id: int) -> dict:
+    p = _post_status(post_id)
+    p["publish_at_local"] = _local(p.pop("scheduled_at"))
+    return p
+
+
+async def _mcp_tool(name: str, args: dict):
+    if name == "list_channels":
+        brands: dict[str, list] = {}
+        for a in db.q("SELECT brand, platform, name FROM accounts ORDER BY brand, platform"):
+            brands.setdefault(a["brand"], []).append({"platform": a["platform"], "account": a["name"]})
+        return [{"channel": b, "platforms": v} for b, v in brands.items()]
+    if name == "schedule_post":
+        channel, wanted = str(args.get("channel", "")), [str(x).lower() for x in args.get("platforms") or []]
+        rows = db.q("SELECT * FROM accounts WHERE lower(brand)=lower(?)", (channel,))
+        if not rows:
+            raise HTTPException(400, f"unknown channel '{channel}'. Call list_channels for the exact names.")
+        have = {r["platform"]: r for r in rows}
+        missing = [w for w in wanted if w not in have]
+        if missing or not wanted:
+            raise HTTPException(400, f"channel '{channel}' has {sorted(have)}; requested {wanted or 'nothing'}")
+        when_raw = str(args.get("publish_at", "")).strip()
+        if not when_raw:
+            raise HTTPException(400, "publish_at is required ('YYYY-MM-DDTHH:MM' Asia/Jerusalem, or 'now')")
+        when = _parse_when(when_raw)
+        if when_raw != "now" and when < db.now_iso():
+            # A past time would publish immediately; make that an explicit choice instead of a typo's side effect.
+            raise HTTPException(400, f"publish_at {when_raw} is in the past (Asia/Jerusalem). Use 'now' to publish immediately.")
+        urls = [str(u) for u in args.get("media_urls") or []]
+        post_id = await _create_post(
+            [have[w] for w in wanted], str(args.get("caption", "")), str(args.get("youtube_title", "")), when, [], urls
+        )
+        return _post_view(post_id)
+    if name == "get_post_status":
+        return _post_view(int(args.get("post_id", 0)))
+    if name == "list_posts":
+        try:
+            start = datetime.fromisoformat(str(args["from_date"])).replace(tzinfo=TZ)
+            end = datetime.fromisoformat(str(args["to_date"])).replace(tzinfo=TZ) + timedelta(days=1)
+        except (KeyError, ValueError):
+            raise HTTPException(400, "from_date and to_date must be YYYY-MM-DD")
+        fmt = lambda d: d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        ids = db.q("SELECT id, caption FROM posts WHERE scheduled_at>=? AND scheduled_at<? ORDER BY scheduled_at LIMIT 200", (fmt(start), fmt(end)))
+        return [dict(_post_view(r["id"]), caption=r["caption"][:200]) for r in ids]
+    if name == "cancel_post":
+        post_id = int(args.get("post_id", 0))
+        post = db.one("SELECT * FROM posts WHERE id=?", (post_id,))
+        if not post:
+            raise HTTPException(404, "post not found")
+        if db.one("SELECT COUNT(*) n FROM targets WHERE post_id=? AND status!='pending'", (post_id,))["n"]:
+            raise HTTPException(400, "this post already started or finished publishing and cannot be cancelled")
+        shutil.rmtree(db.MEDIA_DIR / post["media_token"], ignore_errors=True)
+        db.ex("DELETE FROM posts WHERE id=?", (post_id,))
+        return {"cancelled": post_id}
+    raise HTTPException(404, f"unknown tool: {name}")
+
+
+async def _mcp_dispatch(msg: dict):
+    method, mid, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
+    if mid is None:
+        return None  # notification: nothing to answer
+    ok = lambda result: {"jsonrpc": "2.0", "id": mid, "result": result}
+    if method == "initialize":
+        asked = params.get("protocolVersion")
+        return ok({
+            "protocolVersion": asked if asked in MCP_VERSIONS else MCP_VERSIONS[0],
+            "capabilities": {"tools": {"listChanged": False}},
+            "serverInfo": {"name": "social-publisher", "title": "Social Publisher", "version": "1.0.0"},
+            "instructions": MCP_INSTRUCTIONS,
+        })
+    if method == "ping":
+        return ok({})
+    if method == "tools/list":
+        return ok({"tools": MCP_TOOLS})
+    if method == "tools/call":
+        try:
+            data = await _mcp_tool(str(params.get("name")), params.get("arguments") or {})
+            return ok({"content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False)}], "isError": False})
+        except HTTPException as e:
+            # Tool-level failure: reported to the model as an error result it can read and act on.
+            return ok({"content": [{"type": "text", "text": str(e.detail)}], "isError": True})
+        except Exception as e:  # noqa: BLE001
+            log.exception("mcp tool failed")
+            return ok({"content": [{"type": "text", "text": f"internal error: {type(e).__name__}"}], "isError": True})
+    return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}}
+
+
+def _mcp_auth(secret: str) -> None:
+    stored = db.get_setting("mcp_secret_hash")
+    if not stored or not hmac.compare_digest(hashlib.sha256(secret.encode()).hexdigest(), stored):
+        raise HTTPException(404, "not found")
+
+
+@app.post("/mcp/{secret}")
+async def mcp_endpoint(secret: str, request: Request):
+    _mcp_auth(secret)
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}, status_code=400)
+    if isinstance(body, list):
+        out = [r for r in [await _mcp_dispatch(m) for m in body if isinstance(m, dict)] if r is not None]
+        return JSONResponse(out) if out else Response(status_code=202)
+    if not isinstance(body, dict):
+        return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "invalid request"}}, status_code=400)
+    result = await _mcp_dispatch(body)
+    return JSONResponse(result) if result is not None else Response(status_code=202)
+
+
+@app.get("/mcp/{secret}")
+@app.delete("/mcp/{secret}")
+def mcp_no_stream(secret: str):
+    _mcp_auth(secret)
+    # No server-initiated stream and no sessions: the spec's answer for both is 405.
+    return Response(status_code=405, headers={"Allow": "POST"})
+
+
+@app.post("/api/mcp-secret")
+def new_mcp_secret(request: Request):
+    require_login(request)
+    secret = secrets.token_urlsafe(32)
+    db.set_setting("mcp_secret_hash", hashlib.sha256(secret.encode()).hexdigest())
+    return {"url": f"{public_url()}/mcp/{secret}"}  # shown once; only the hash is kept
 
 
 # ------------------------------------------------------------------ pages

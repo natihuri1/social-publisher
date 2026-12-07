@@ -238,6 +238,12 @@ dialog::backdrop{background:rgba(29,27,58,.45)}
         <div class="actions"><button type="button" class="btn ghost" id="tokenBtn">צור מפתח חדש</button></div>
         <div class="field" id="tokenBox" hidden><span class="lab">המפתח מוצג פעם אחת בלבד. העתק ושמור אותו עכשיו.</span><div class="copy"><code id="api_token"></code><button type="button" class="btn ghost small" data-copy="api_token">העתק</button></div></div>
       </div>
+      <div class="form" style="margin-top:8px">
+        <h3>מחבר ל-Claude</h3>
+        <p class="hint" style="margin:0">כתובת שמוסיפים פעם אחת ב-Claude כמחבר מותאם אישית. דרכה Claude מכניס פוסטים לתור ובודק סטטוס. מי שמחזיק בכתובת יכול לפרסם בשמך, אז אל תשתף אותה. יצירת כתובת חדשה מבטלת את הקודמת.</p>
+        <div class="actions"><button type="button" class="btn ghost" id="mcpBtn">צור כתובת מחבר</button></div>
+        <div class="field" id="mcpBox" hidden><span class="lab">הכתובת מוצגת פעם אחת בלבד. העתק אותה עכשיו.</span><div class="copy"><code id="mcp_url"></code><button type="button" class="btn ghost small" data-copy="mcp_url">העתק</button></div></div>
+      </div>
     </section>
   </main>
 </div>
@@ -502,6 +508,13 @@ $('#tokenBtn').addEventListener('click', async () => {
   try { const d = await api('/api/token', {method: 'POST'}); $('#api_token').textContent = d.token; $('#tokenBox').hidden = false; }
   catch (err) { flash(err.message); }
   tokenArmed = false; $('#tokenBtn').textContent = 'צור מפתח חדש';
+});
+let mcpArmed = false;
+$('#mcpBtn').addEventListener('click', async () => {
+  if (!mcpArmed) { mcpArmed = true; $('#mcpBtn').textContent = 'לחץ שוב לאישור (הכתובת הקודמת תבוטל)'; return; }
+  try { const d = await api('/api/mcp-secret', {method: 'POST'}); $('#mcp_url').textContent = d.url; $('#mcpBox').hidden = false; }
+  catch (err) { flash(err.message); }
+  mcpArmed = false; $('#mcpBtn').textContent = 'צור כתובת מחבר';
 });
 document.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', async () => {
   try { await navigator.clipboard.writeText($('#' + b.dataset.copy).textContent); b.textContent = 'הועתק'; setTimeout(() => b.textContent = 'העתק', 1500); } catch (_) {}

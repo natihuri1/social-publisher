@@ -28,3 +28,9 @@
 | `MAX_UPLOAD_MB` | `1024` | גודל קובץ מרבי |
 
 פרטי האפליקציות של Meta ו-Google מוזנים בלשונית "הגדרות" בממשק, לא כמשתני סביבה.
+
+## מחבר ל-Claude (MCP)
+
+בלשונית "הגדרות" יוצרים כתובת מחבר (`/mcp/<סוד>`) ומוסיפים אותה ב-Claude כמחבר מותאם אישית.
+הכלים: `list_channels`, `schedule_post`, `get_post_status`, `list_posts`, `cancel_post`.
+בדיקה: `tests/run_mcp.py` (דורש את חבילת `mcp` בסביבה נפרדת).
