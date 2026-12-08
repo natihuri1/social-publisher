@@ -432,6 +432,20 @@ def _parse_when(value: str) -> str:
     return local.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _str_list(value, name: str) -> list[str]:
+    """A list of strings. Some clients send arrays as JSON text; anything else is refused, never split into characters."""
+    if value in (None, "", []):
+        return []
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            raise HTTPException(400, f"{name} must be a list of strings")
+    if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+        raise HTTPException(400, f"{name} must be a list of strings")
+    return value
+
+
 def _clean_options(options, kind: str, n_media: int) -> dict:
     """Keep only options that apply to this post, and reject ones that would be silently ignored."""
     o, out = options or {}, {}
@@ -442,13 +456,14 @@ def _clean_options(options, kind: str, n_media: int) -> dict:
         if kind != "video":
             raise HTTPException(400, "Trial Reel אפשרי רק לסרטון")
         out["ig_trial"] = trial
-    alts = [str(a) for a in (o.get("alt_texts") or [])]
+    alts = _str_list(o.get("alt_texts"), "image_alt_texts")
     if alts:
         if kind != "images" or len(alts) != n_media:
             raise HTTPException(400, f"טקסט חלופי: צריך טקסט אחד לכל תמונה ({n_media}), התקבלו {len(alts)}")
         out["alt_texts"] = alts
-    if o.get("yt_tags"):
-        out["yt_tags"] = [str(t) for t in o["yt_tags"]]
+    tags = _str_list(o.get("yt_tags"), "youtube_tags")
+    if tags:
+        out["yt_tags"] = tags
     if o.get("yt_category"):
         out["yt_category"] = str(o["yt_category"])
     return out
@@ -779,7 +794,7 @@ async def _mcp_tool(name: str, args: dict):
             brands.setdefault(a["brand"], []).append({"platform": a["platform"], "account": a["name"]})
         return [{"channel": b, "platforms": v} for b, v in brands.items()]
     if name == "schedule_post":
-        channel, wanted = str(args.get("channel", "")), [str(x).lower() for x in args.get("platforms") or []]
+        channel, wanted = str(args.get("channel", "")), [x.lower() for x in _str_list(args.get("platforms"), "platforms")]
         rows = db.q("SELECT * FROM accounts WHERE lower(brand)=lower(?)", (channel,))
         if not rows:
             raise HTTPException(400, f"unknown channel '{channel}'. Call list_channels for the exact names.")
@@ -794,7 +809,7 @@ async def _mcp_tool(name: str, args: dict):
         if when_raw != "now" and when < db.now_iso():
             # A past time would publish immediately; make that an explicit choice instead of a typo's side effect.
             raise HTTPException(400, f"publish_at {when_raw} is in the past (Asia/Jerusalem). Use 'now' to publish immediately.")
-        urls = [str(u) for u in args.get("media_urls") or []]
+        urls = _str_list(args.get("media_urls"), "media_urls")
         if args.get("instagram_trial_reel") and "instagram" not in wanted:
             raise HTTPException(400, "instagram_trial_reel was set but instagram is not among the platforms")
         post_id = await _create_post(

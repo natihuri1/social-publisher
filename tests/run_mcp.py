@@ -84,6 +84,10 @@ async def main():
             alt_id = json.loads(txt(r))["id"]
             r = await call("schedule_post", {"channel": "Alien Music Lab", "platforms": ["facebook", "instagram"], "media_urls": [VIDEO], "caption": "trial", "publish_at": "now", "instagram_trial_reel": "SS_PERFORMANCE"})
             trial = json.loads(txt(r)); check("trial reel queued and echoed in options", not r.is_error and trial["options"] == {"ig_trial": "SS_PERFORMANCE"}, txt(r))
+            raw = httpx.post(url, json={"jsonrpc": "2.0", "id": 77, "method": "tools/call", "params": {"name": "schedule_post", "arguments": {"channel": "Alien Music Lab", "platforms": ["youtube"], "media_urls": [VIDEO], "caption": "d", "youtube_title": "T", "publish_at": "2031-01-01T10:00", "youtube_tags": "[\"x y\", \"z\"]"}}}).json()["result"]
+            check("tags sent as JSON text are parsed, not split into characters", not raw["isError"] and json.loads(raw["content"][0]["text"])["options"]["yt_tags"] == ["x y", "z"], str(raw))
+            raw = httpx.post(url, json={"jsonrpc": "2.0", "id": 78, "method": "tools/call", "params": {"name": "schedule_post", "arguments": {"channel": "Alien Music Lab", "platforms": ["youtube"], "media_urls": [VIDEO], "caption": "d", "youtube_title": "T", "publish_at": "2031-01-01T10:00", "youtube_tags": "rock, pop"}}}).json()["result"]
+            check("tags as plain text are refused", raw["isError"], str(raw))
             r = await call("schedule_post", {"channel": "Alien Music Lab", "platforms": ["youtube"], "media_urls": [VIDEO], "caption": "desc", "youtube_title": "T", "publish_at": "now", "youtube_tags": ["a", "b"], "youtube_category_id": "24"})
             yt_id = json.loads(txt(r))["id"]
             await asyncio.sleep(8)
