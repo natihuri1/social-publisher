@@ -107,7 +107,7 @@ check("time stored as UTC of Israel time (09:00 IST = 07:00Z)", p["scheduled_at"
 check("editing a published post refused", c.patch(f"/api/posts/{car}", json={"caption": "x"}).status_code == 400)
 check("retry refused for non-failed target", c.post(f"/api/targets/{posts[car]['targets'][0]['id']}/retry").status_code == 400)
 check("delete post", c.delete(f"/api/posts/{fut}").status_code == 200 and anon.get(thumb).status_code == 404)
-check("index and legal pages served", all(anon.get(p).status_code == 200 for p in ("/", "/studio", "/assets/netanel.webp", "/privacy", "/terms", "/health")))
+check("index and legal pages served", all(anon.get(p).status_code == 200 for p in ("/", "/studio", "/assets/hero.webp", "/privacy", "/terms", "/health")))
 # automation API
 api = httpx.Client(base_url=B, timeout=60)
 check("automation API refuses without a token", api.get("/api/v1/accounts").status_code == 401 and api.post("/api/v1/posts", json={}).status_code == 401)
