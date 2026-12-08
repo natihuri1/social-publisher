@@ -131,6 +131,7 @@ dialog::backdrop{background:rgba(29,27,58,.45)}
 
 <div id="gate" class="gate" hidden>
   <h1>לוח העלאות</h1>
+  <a class="btn" id="gateGoogle" href="/auth/login" style="text-align:center;text-decoration:none" hidden>כניסה עם Google</a>
   <p id="gateText"></p>
   <form id="gateForm" style="display:grid;gap:12px">
     <input type="password" id="gatePass" autocomplete="current-password" aria-label="סיסמה" placeholder="סיסמה" required>
@@ -148,6 +149,7 @@ dialog::backdrop{background:rgba(29,27,58,.45)}
       <button class="tab" role="tab" data-tab="accounts">חשבונות</button>
       <button class="tab" role="tab" data-tab="settings">הגדרות</button>
     </div>
+    <a class="quiet" href="/">האתר שלי</a>
     <button class="quiet" id="logout">התנתק</button>
   </div>
   <main>
@@ -298,6 +300,8 @@ async function boot() {
   $('#gateText').textContent = s.setup_needed ? 'כניסה ראשונה: בחר סיסמה של 8 תווים לפחות. היא תידרש בכל כניסה.' : 'הזן סיסמה כדי להיכנס.';
   $('#gateBtn').textContent = s.setup_needed ? 'קבע סיסמה והיכנס' : 'היכנס';
   $('#gatePass').autocomplete = s.setup_needed ? 'new-password' : 'current-password';
+  $('#gateGoogle').hidden = !s.google_login || s.setup_needed;
+  if (s.google_login && !s.setup_needed) $('#gateText').textContent = 'או עם סיסמת הגיבוי:';
   $('#gate').hidden = false;
 }
 $('#gateForm').addEventListener('submit', async e => {
@@ -305,7 +309,7 @@ $('#gateForm').addEventListener('submit', async e => {
   try { await api('/api/' + gateMode, {method: 'POST', json: {password: $('#gatePass').value}}); $('#gate').hidden = true; startApp(); }
   catch (err) { $('#gateErr').textContent = err.message; $('#gateErr').hidden = false; }
 });
-$('#logout').addEventListener('click', async () => { await api('/api/logout', {method: 'POST'}); location.reload(); });
+$('#logout').addEventListener('click', async () => { await api('/api/logout', {method: 'POST'}); location.href = '/'; });
 
 /* ---- tabs ---- */
 let accounts = [], timer = null;
@@ -326,7 +330,7 @@ async function startApp() {
   if (p.get('ok')) flash(p.get('ok'), true);
   if (p.get('err')) flash(p.get('err'), false);
   const tab = p.get('tab') || (accounts.length ? 'board' : 'settings');
-  history.replaceState(null, '', '/');
+  history.replaceState(null, '', '/studio');
   resetWhen(); show(tab);
 }
 

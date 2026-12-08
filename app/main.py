@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -38,6 +39,7 @@ META_SCOPES = os.environ.get(
     "META_SCOPES",
     "pages_show_list,pages_read_engagement,pages_manage_posts,instagram_basic,instagram_content_publish,business_management",
 )
+GOOGLE_USERINFO = os.environ.get("GOOGLE_USERINFO_URL", "https://openidconnect.googleapis.com/v1/userinfo")
 GOOGLE_SCOPES = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".bmp", ".gif"}
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm"}
@@ -93,6 +95,7 @@ def state(request: Request):
     return {
         "setup_needed": not db.get_setting("password_hash"),
         "logged_in": bool(request.session.get("ok")),
+        "google_login": bool(owner_email() and db.get_setting("google_client_id") and db.get_setting("google_client_secret")),
     }
 
 
@@ -119,6 +122,67 @@ async def login(request: Request):
         raise HTTPException(401, "סיסמה שגויה")
     request.session["ok"] = True
     return {"ok": True}
+
+
+# Sign-in with the owner's Google account. It reuses the Google app and redirect URI that connect
+# YouTube, so nothing has to change in Google Cloud; the session's state value tells the two flows apart.
+
+
+def owner_email() -> str:
+    return os.environ.get("OWNER_EMAIL", "").strip().lower()
+
+
+@app.get("/auth/login")
+def login_start(request: Request):
+    if request.session.get("ok"):
+        return RedirectResponse("/studio", 302)
+    if not (owner_email() and db.get_setting("google_client_id") and db.get_setting("google_client_secret")):
+        return RedirectResponse("/studio", 302)  # Google sign-in not configured yet: the password screen
+    st = secrets.token_urlsafe(24)
+    request.session["login_state"] = st
+    qs = urlencode(
+        {
+            "client_id": db.get_setting("google_client_id"),
+            "redirect_uri": public_url() + "/auth/google/callback",
+            "response_type": "code",
+            "scope": "openid email",
+            "prompt": "select_account",
+            "state": st,
+        }
+    )
+    return RedirectResponse(f"{GOOGLE_AUTH}?{qs}", 302)
+
+
+async def _finish_login(request: Request, code: str, error: str) -> RedirectResponse:
+    denied = RedirectResponse("/?signin=denied", 302)
+    failed = RedirectResponse("/?signin=failed", 302)
+    if error or not code:
+        return failed
+    async with httpx.AsyncClient(timeout=30) as c:
+        r = await c.post(
+            publishers.GOOGLE_TOKEN_URL,
+            data={
+                "client_id": db.get_setting("google_client_id"),
+                "client_secret": db.get_setting("google_client_secret"),
+                "code": code,
+                "grant_type": "authorization_code",
+                "redirect_uri": public_url() + "/auth/google/callback",
+            },
+        )
+        access = (r.json() if r.status_code < 500 else {}).get("access_token")
+        if not access:
+            return failed
+        r = await c.get(GOOGLE_USERINFO, headers={"Authorization": f"Bearer {access}"})
+        who = r.json() if r.status_code == 200 else {}
+    email = str(who.get("email", "")).strip().lower()
+    if not email or who.get("email_verified") not in (True, "true"):
+        return failed
+    if not owner_email() or not hmac.compare_digest(email.encode(), owner_email().encode()):
+        log.warning("sign-in refused for a Google account that is not the owner")
+        return denied
+    request.session.clear()
+    request.session["ok"] = True
+    return RedirectResponse("/studio", 302)
 
 
 @app.post("/api/logout")
@@ -187,7 +251,7 @@ def delete_account(account_id: int, request: Request):
 
 
 def _back(msg: str, ok: bool = False) -> RedirectResponse:
-    return RedirectResponse("/?" + urlencode({"tab": "accounts", "ok" if ok else "err": msg}), 302)
+    return RedirectResponse("/studio?" + urlencode({"tab": "accounts", "ok" if ok else "err": msg}), 302)
 
 
 @app.get("/auth/meta/start")
@@ -296,6 +360,9 @@ def google_start(request: Request):
 
 @app.get("/auth/google/callback")
 async def google_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    login_state = request.session.pop("login_state", None)
+    if login_state and state and hmac.compare_digest(state.encode(), login_state.encode()):
+        return await _finish_login(request, code, error)
     require_login(request)
     if error or not code:
         return _back("Google: " + (error or "לא התקבל קוד"))
@@ -946,8 +1013,17 @@ def terms():
 
 
 @app.get("/", response_class=HTMLResponse)
-def index():
+def home():
+    return FileResponse(STATIC / "landing.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/studio", response_class=HTMLResponse)
+def studio():
+    # The page itself holds no data; every API call behind it requires the signed-in session.
     return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")
 
 
 @app.exception_handler(HTTPException)

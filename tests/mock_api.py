@@ -71,6 +71,9 @@ async def g_token(request):
         return JSONResponse({"access_token": "GA", "refresh_token": "GR"})
     return JSONResponse({"access_token": "GA2"})
 
+async def g_userinfo(request):
+    return JSONResponse({"email": FLAGS.get("login_email", "Owner@Example.com"), "email_verified": FLAGS.get("email_verified", True)})
+
 async def yt_channels(request):
     return JSONResponse({"items": [{"id": "CH1", "snippet": {"title": "Alien Music Lab TV"}}]})
 
@@ -102,7 +105,7 @@ app = Starlette(routes=[
     Route("/v25.0/me/accounts", me_accounts),
     Route("/rupload/{vid}", rupload, methods=["POST"]),
     Route("/gtoken", g_token, methods=["POST"]),
-    Route("/yt/channels", yt_channels),
+    Route("/yt/channels", yt_channels), Route("/guserinfo", g_userinfo),
     Route("/ytstart", yt_start, methods=["POST"]),
     Route("/ytput", yt_put, methods=["PUT"]),
     Route("/_dump", dump), Route("/_flags", flags, methods=["POST"]), Route("/sample.mp4", sample_video),

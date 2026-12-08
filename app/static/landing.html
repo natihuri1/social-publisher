@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Netanel Huri | AI Systems for Real Business</title>
+<meta name="description" content="Independent AI automation and business systems developer. Case studies: PlaceOps, EventServe and HoloAR.">
+<meta property="og:title" content="Netanel Huri | AI Systems for Real Business">
+<meta property="og:description" content="Independent AI automation and business systems developer.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 26C4 13 12 5 27 5c0 13-8 21-23 21z' fill='%235A7A45'/%3E%3C/svg%3E">
+<link rel="preload" href="/assets/serif.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face{font-family:"Serif NH";src:url(/assets/serif.woff2) format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Serif NH";src:url(/assets/serif-italic.woff2) format("woff2");font-weight:400;font-style:italic;font-display:swap}
+@font-face{font-family:"Sans NH";src:url(/assets/sans.woff2) format("woff2");font-weight:200 800;font-style:normal;font-display:swap}
+:root{
+  --cream:#F9EEE4; --card:#F3E7DA; --inner:#FBF4EC; --ink:#1C2718; --text:#2B3327; --mute:#6A7163;
+  --green:#5A7A45; --green-deep:#476336; --sage:#AEBB95; --sage-light:#CBD3B4; --pill:#DDE6CC; --stone:#D9D0C4;
+  --serif:"Serif NH",Georgia,"Times New Roman",serif; --sans:"Sans NH",system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--cream);color:var(--text);font:400 17px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:inherit}
+:focus-visible{outline:3px solid var(--green-deep);outline-offset:3px;border-radius:6px}
+.wrap{max-width:1120px;margin:0 auto;padding:0 28px}
+
+header{display:flex;align-items:center;justify-content:space-between;padding:26px 0 8px}
+.logo{display:flex;align-items:center;gap:12px;text-decoration:none;font:400 30px/1 var(--serif);color:var(--ink)}
+.logo svg{width:38px;height:38px;flex:none}
+.btn{display:inline-flex;align-items:center;gap:14px;background:var(--green);color:#fff;text-decoration:none;font-weight:600;border-radius:999px;padding:17px 30px;transition:background .15s,transform .15s}
+.btn:hover{background:var(--green-deep)}
+.btn:active{transform:translateY(1px)}
+.btn.small{padding:11px 24px;font-size:16px}
+.btn svg{width:22px;height:22px}
+
+.hero{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);align-items:end;gap:12px;padding:36px 0 64px}
+.hero h1{font:400 clamp(52px,8.4vw,104px)/1.02 var(--serif);color:var(--ink);margin:0;letter-spacing:-.5px}
+.hero h1 em{color:var(--green)}
+.rule{width:76px;height:4px;border-radius:4px;background:var(--green);margin:34px 0 30px}
+.lede{font-size:clamp(18px,2vw,22px);line-height:1.45;max-width:20em;margin:0 0 34px}
+.copy{padding-bottom:40px;position:relative;z-index:1}
+
+.scene{position:relative;justify-self:end;width:min(100%,440px);aspect-ratio:44/66}
+.arch{position:absolute;left:14%;right:2%;top:0;bottom:6%;border-radius:999px 999px 0 0;background:linear-gradient(115deg,var(--sage) 0 46%,var(--sage-light) 46.2% 100%)}
+.floor{position:absolute;left:0;right:0;bottom:0;height:10%;border-radius:50%;background:radial-gradient(closest-side,rgba(60,50,35,.20),rgba(60,50,35,0))}
+.me{position:absolute;left:8%;bottom:3.5%;height:93%;width:auto;filter:drop-shadow(0 14px 16px rgba(50,40,25,.18))}
+.plant{position:absolute;right:-2%;bottom:3.5%;width:34%;height:auto}
+
+.eyebrow{display:flex;align-items:center;gap:26px;margin:0 0 34px;font:600 14px/1 var(--sans);letter-spacing:.42em;text-transform:uppercase;color:var(--green-deep)}
+.eyebrow::before,.eyebrow::after{content:"";flex:1;height:1px;background:var(--green);opacity:.7}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;padding-bottom:72px}
+.card{display:flex;flex-direction:column;background:var(--card);border-radius:26px;padding:26px 20px 20px;text-decoration:none;box-shadow:0 10px 26px rgba(90,70,40,.10);transition:transform .2s,box-shadow .2s}
+.card:hover{transform:translateY(-4px);box-shadow:0 18px 34px rgba(90,70,40,.16)}
+.card h3{display:flex;align-items:center;gap:12px;font:400 30px/1 var(--serif);color:var(--ink);margin:0 6px 8px}
+.card h3 svg{width:34px;height:34px;flex:none;color:var(--green)}
+.card p{margin:0 6px 18px;color:var(--mute);font-size:15.5px;line-height:1.45;flex:1}
+.demo{background:var(--inner);border-radius:18px;overflow:hidden;min-height:214px;display:flex;flex-direction:column}
+.dhead{display:flex;align-items:center;gap:10px;padding:16px 18px 13px;font-weight:700;color:var(--ink);border-bottom:1px solid rgba(90,70,40,.12)}
+.dhead svg{width:22px;height:22px;color:var(--green)}
+.row{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid rgba(90,70,40,.10)}
+.row:last-child{border-bottom:0}
+.row svg{width:21px;height:21px;color:var(--green);flex:none}
+.row span{flex:1}
+.row b{background:var(--pill);color:var(--green-deep);border-radius:8px;min-width:44px;text-align:center;padding:3px 8px;font-weight:700}
+.chat{display:grid;gap:14px;padding:20px 16px}
+.bubble{justify-self:end;background:#EFE4D8;border-radius:14px;padding:11px 15px;font-size:15.5px}
+.reply{display:flex;align-items:center;gap:8px}
+.reply svg{width:26px;height:26px;color:var(--green);flex:none}
+.reply .bubble{justify-self:start;background:var(--pill);flex:1}
+.ar{position:relative;flex:1;display:grid;place-items:center;background:linear-gradient(180deg,#F1E8DD,#E7DCCF);padding:18px}
+.ar svg.chair{width:70%;max-width:190px}
+.tag{position:absolute;right:12px;bottom:12px;display:flex;align-items:center;gap:6px;background:#fff;border-radius:999px;padding:6px 13px;font-weight:700;font-size:14px;color:var(--ink)}
+.tag svg{width:16px;height:16px}
+.visit{display:inline-flex;align-items:center;gap:8px;margin:16px 6px 2px;font-weight:600;color:var(--green-deep)}
+.visit svg{width:18px;height:18px;transition:transform .2s}
+.card:hover .visit svg{transform:translateX(4px)}
+
+footer{border-top:1px solid rgba(90,122,69,.3);padding:22px 0 34px;display:flex;gap:18px;flex-wrap:wrap;justify-content:space-between;color:var(--mute);font-size:14.5px}
+footer a{text-underline-offset:3px}
+.note{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:13px 22px;border-radius:999px;font-size:15px;box-shadow:0 10px 30px rgba(0,0,0,.25);max-width:calc(100vw - 32px);text-align:center}
+[hidden]{display:none!important}
+
+@media (max-width:860px){
+  .cards{grid-template-columns:1fr;max-width:460px;margin:0 auto}
+}
+@media (max-width:640px){
+  .wrap{padding:0 20px}
+  .logo{font-size:24px;gap:9px}.logo svg{width:30px;height:30px}
+  .hero{grid-template-columns:minmax(0,1fr) 42%;padding:22px 0 44px;gap:0}
+  .hero h1{font-size:clamp(40px,12.2vw,56px);position:relative;z-index:1}
+  .copy{padding-bottom:8px}
+  .rule{margin:22px 0 20px}
+  .lede{font-size:16.5px;margin-bottom:24px}
+  .btn{padding:14px 22px}
+  .scene{width:118%;margin-left:-18%}
+  .eyebrow{letter-spacing:.3em;font-size:12px;gap:14px}
+}
+@media (prefers-reduced-motion:no-preference){
+  .copy>*{animation:rise .7s cubic-bezier(.2,.7,.2,1) both}
+  .copy>:nth-child(2){animation-delay:.08s}.copy>:nth-child(3){animation-delay:.14s}.copy>:nth-child(4){animation-delay:.2s}
+  .arch{animation:grow .9s cubic-bezier(.2,.7,.2,1) both;transform-origin:bottom}
+  .me{animation:rise .8s .15s cubic-bezier(.2,.7,.2,1) both}
+  .plant{animation:rise .8s .3s cubic-bezier(.2,.7,.2,1) both}
+  @keyframes rise{from{opacity:0;transform:translateY(18px)}}
+  @keyframes grow{from{opacity:0;transform:scaleY(.86)}}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="logo" href="/" aria-label="Netanel Huri, home">
+      <svg viewBox="0 0 40 40" aria-hidden="true"><path d="M3 30C3 15 11 6 26 6c0 15-8 24-23 24z" fill="#8FA672"/><path d="M14 35c0-13 8-21 23-21 0 13-8 21-23 21z" fill="#5A7A45"/></svg>
+      Netanel Huri
+    </a>
+    <a class="btn small" id="signin" href="/auth/login">Sign in</a>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="copy">
+        <h1>AI Systems for <em>Real</em> Business</h1>
+        <div class="rule"></div>
+        <p class="lede">Independent AI automation and business systems developer.</p>
+        <a class="btn" href="#projects">View projects
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M14 6l6 6-6 6"/></svg>
+        </a>
+      </div>
+      <div class="scene">
+        <div class="arch"></div>
+        <div class="floor"></div>
+        <svg class="plant" viewBox="0 0 150 330" aria-hidden="true">
+          <g stroke="#6E7F4E" stroke-width="2.4" fill="none" stroke-linecap="round">
+            <path d="M75 232C74 170 70 110 82 30"/><path d="M75 200C60 170 44 150 30 96"/><path d="M76 190c14-26 30-44 42-92"/>
+          </g>
+          <g fill="#7C9159">
+            <ellipse cx="84" cy="24" rx="7" ry="20" transform="rotate(8 84 24)"/><ellipse cx="66" cy="62" rx="7" ry="21" transform="rotate(-38 66 62)"/>
+            <ellipse cx="96" cy="70" rx="7" ry="21" transform="rotate(40 96 70)"/><ellipse cx="62" cy="112" rx="7" ry="21" transform="rotate(-44 62 112)"/>
+            <ellipse cx="92" cy="122" rx="7" ry="20" transform="rotate(42 92 122)"/><ellipse cx="26" cy="86" rx="6.5" ry="20" transform="rotate(-18 26 86)"/>
+            <ellipse cx="28" cy="132" rx="6.5" ry="19" transform="rotate(-58 28 132)"/><ellipse cx="52" cy="136" rx="6.5" ry="19" transform="rotate(20 52 136)"/>
+            <ellipse cx="122" cy="88" rx="6.5" ry="20" transform="rotate(16 122 88)"/><ellipse cx="124" cy="134" rx="6.5" ry="19" transform="rotate(56 124 134)"/>
+            <ellipse cx="98" cy="146" rx="6.5" ry="19" transform="rotate(-22 98 146)"/><ellipse cx="60" cy="170" rx="6" ry="18" transform="rotate(-50 60 170)"/>
+            <ellipse cx="92" cy="174" rx="6" ry="18" transform="rotate(50 92 174)"/>
+          </g>
+          <path d="M22 226h106l-10 84a18 18 0 0 1-18 16H50a18 18 0 0 1-18-16z" fill="#D9D0C4"/>
+          <path d="M22 226h106l-2 14H24z" fill="#C9BFB2"/>
+        </svg>
+        <img class="me" src="/assets/netanel.webp" width="773" height="1200" alt="Illustrated portrait of Netanel Huri">
+      </div>
+    </section>
+
+    <section id="projects" aria-labelledby="cs">
+      <h2 class="eyebrow" id="cs">Concrete case studies</h2>
+      <div class="cards">
+        <a class="card" href="https://placeops.app" target="_blank" rel="noopener">
+          <h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17a8 8 0 0 1 16 0zM2.5 20h19M12 9V6.5M10 6.5h4"/></svg>PlaceOps</h3>
+          <p>Service tickets for hotel operations. Guests scan a QR code, staff handle requests from their phones.</p>
+          <div class="demo" aria-hidden="true">
+            <div class="dhead"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17a8 8 0 0 1 16 0zM2.5 20h19M12 9V6.5M10 6.5h4"/></svg>Hotel Operations</div>
+            <div class="row"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M8 10h8M8 14h8"/></svg><span>Tickets</span><b>12</b></div>
+            <div class="row"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/></svg><span>In Progress</span><b>7</b></div>
+            <div class="row"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Resolved</span><b>56</b></div>
+          </div>
+          <span class="visit">placeops.app <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M14 6l6 6-6 6"/></svg></span>
+        </a>
+
+        <a class="card" href="https://eventserve.app" target="_blank" rel="noopener">
+          <h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>EventServe</h3>
+          <p>Service management for venues and events. Orders from the table, live to the kitchen, bar and floor.</p>
+          <div class="demo" aria-hidden="true">
+            <div class="dhead"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 4h14a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7l-5 4v-4H5a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z"/><g fill="#FBF4EC"><circle cx="8" cy="10.5" r="1.2"/><circle cx="12" cy="10.5" r="1.2"/><circle cx="16" cy="10.5" r="1.2"/></g></svg>Event Assistant</div>
+            <div class="chat">
+              <div class="bubble">Book a venue for 80?</div>
+              <div class="reply"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M10 3l1.9 5.1L17 10l-5.1 1.9L10 17l-1.9-5.1L3 10l5.1-1.9zM18.5 14l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"/></svg><div class="bubble">Done! 3 options ready.</div></div>
+            </div>
+          </div>
+          <span class="visit">eventserve.app <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M14 6l6 6-6 6"/></svg></span>
+        </a>
+
+        <a class="card" href="https://holo-ar.com" target="_blank" rel="noopener">
+          <h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8l8 4.4v9.6l-8 4.4-8-4.4V7.2zM4 7.2l8 4.6 8-4.6M12 11.8v9.4"/></svg>HoloAR</h3>
+          <p>Phone photos of a product become a real-size 3D model that customers place in their own space.</p>
+          <div class="demo" aria-hidden="true">
+            <div class="ar">
+              <svg class="chair" viewBox="0 0 200 190">
+                <ellipse cx="100" cy="176" rx="74" ry="8" fill="rgba(70,55,35,.14)"/>
+                <path d="M62 150l-8 26M138 150l8 26M84 152l-3 20M116 152l3 20" stroke="#B88A55" stroke-width="6" stroke-linecap="round"/>
+                <path d="M52 62c0-26 20-44 48-44s48 18 48 44v52H52z" fill="#EADBC6"/>
+                <path d="M30 96c0-10 8-17 17-17s15 7 15 17v40h76V96c0-10 6-17 15-17s17 7 17 17v40c0 12-9 20-21 20H51c-12 0-21-8-21-20z" fill="#F3E6D3"/>
+                <path d="M60 112c0-7 6-12 13-12h54c7 0 13 5 13 12v20H60z" fill="#FBF1E2"/>
+              </svg>
+              <span class="tag"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v4.5h-4.5"/></svg>3D</span>
+            </div>
+          </div>
+          <span class="visit">holo-ar.com <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M14 6l6 6-6 6"/></svg></span>
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span>&copy; <span id="year">2026</span> Netanel Huri</span>
+    <span><a href="/privacy">Privacy</a> &nbsp;&middot;&nbsp; <a href="/terms">Terms</a></span>
+  </footer>
+</div>
+<div class="note" id="note" role="status" hidden></div>
+<script>
+document.getElementById('year').textContent = new Date().getFullYear();
+const q = new URLSearchParams(location.search), note = document.getElementById('note');
+const msg = {denied: 'This sign-in is reserved for the site owner.', failed: 'Sign-in did not complete. Please try again.'}[q.get('signin')];
+if (msg) { note.textContent = msg; note.hidden = false; history.replaceState(null, '', '/'); setTimeout(() => note.hidden = true, 7000); }
+fetch('/api/state').then(r => r.json()).then(s => {
+  if (!s.logged_in) return;
+  const b = document.getElementById('signin'); b.textContent = 'Social engine'; b.href = '/studio';
+}).catch(() => {});
+</script>
+</body>
+</html>
