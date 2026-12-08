@@ -137,32 +137,42 @@ async def _ig_wait(c, container_id, token, what):
 async def publish_instagram(account: dict, post: dict, media_urls: list[str]) -> str:
     ig, token = account["external_id"], account["token"]
     async with httpx.AsyncClient(timeout=TIMEOUT) as c:
+        opts = json.loads(post.get("options") or "{}")
+        alts = opts.get("alt_texts") or []
+        alt = lambda i: {"alt_text": alts[i][:1000]} if i < len(alts) and alts[i] else {}
         if post["kind"] == "video":
-            r = await c.post(
-                f"{GRAPH}/{ig}/media",
-                data={
-                    "media_type": "REELS",
-                    "video_url": media_urls[0],
-                    "caption": post["caption"],
-                    "share_to_feed": "true",
-                    "access_token": token,
-                },
-            )
-            container = _check(r, "אינסטגרם ריל")["id"]
+            base = {"media_type": "REELS", "video_url": media_urls[0], "caption": post["caption"], "access_token": token}
+            trial = opts.get("ig_trial")
+            if trial:
+                # Trial Reel: shown to non-followers first. Instagram may refuse share_to_feed alongside it,
+                # so try once with and once without - and never fall back to a regular reel.
+                extra = {"trial_params": json.dumps({"graduation_strategy": trial})}
+                r = await c.post(f"{GRAPH}/{ig}/media", data={**base, **extra, "share_to_feed": "true"})
+                try:
+                    container = _check(r, "אינסטגרם Trial Reel")["id"]
+                except PublishError:
+                    r = await c.post(f"{GRAPH}/{ig}/media", data={**base, **extra})
+                    try:
+                        container = _check(r, "אינסטגרם Trial Reel")["id"]
+                    except PublishError as e:
+                        raise PublishError(f"{e}. לא פורסם כריל רגיל, כי הפוסט הוגדר כ-Trial Reel בלבד.")
+            else:
+                r = await c.post(f"{GRAPH}/{ig}/media", data={**base, "share_to_feed": "true"})
+                container = _check(r, "אינסטגרם ריל")["id"]
         elif len(media_urls) == 1:
             r = await c.post(
                 f"{GRAPH}/{ig}/media",
-                data={"image_url": media_urls[0], "caption": post["caption"], "access_token": token},
+                data={"image_url": media_urls[0], "caption": post["caption"], "access_token": token, **alt(0)},
             )
             container = _check(r, "אינסטגרם תמונה")["id"]
         else:
             if len(media_urls) > 10:
                 raise PublishError("אינסטגרם: קרוסלה מוגבלת ל-10 תמונות")
             children = []
-            for u in media_urls:
+            for i, u in enumerate(media_urls):
                 r = await c.post(
                     f"{GRAPH}/{ig}/media",
-                    data={"image_url": u, "is_carousel_item": "true", "access_token": token},
+                    data={"image_url": u, "is_carousel_item": "true", "access_token": token, **alt(i)},
                 )
                 children.append(_check(r, "אינסטגרם פריט קרוסלה")["id"])
             for ch in children:
@@ -223,8 +233,12 @@ async def publish_youtube(account: dict, post: dict, media_paths: list[Path]) ->
     path = media_paths[0]
     size = path.stat().st_size
     title = (post["yt_title"] or post["caption"].split("\n")[0] or "Video").strip()[:100]
+    opts = json.loads(post.get("options") or "{}")
+    snippet = {"title": title, "description": post["caption"][:5000], "categoryId": str(opts.get("yt_category") or "22")}
+    if opts.get("yt_tags"):
+        snippet["tags"] = [str(t) for t in opts["yt_tags"]][:30]
     body = {
-        "snippet": {"title": title, "description": post["caption"][:5000], "categoryId": "22"},
+        "snippet": snippet,
         "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False},
     }
     async with httpx.AsyncClient(timeout=httpx.Timeout(900.0, connect=30.0)) as c:

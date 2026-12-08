@@ -186,6 +186,10 @@ dialog::backdrop{background:rgba(29,27,58,.45)}
           <label for="caption">כיתוב</label>
           <textarea id="caption"></textarea>
         </div>
+        <div class="field" id="trialField" hidden>
+          <label class="chk"><input type="checkbox" id="trialChk">Trial Reel באינסטגרם</label>
+          <p class="hint">הריל מוצג קודם למי שלא עוקב, ועובר לעוקבים אוטומטית אם הוא מצליח. אם אינסטגרם מסרב, הפוסט נכשל ולא יוצא כריל רגיל.</p>
+        </div>
         <div class="field" id="ytField" hidden>
           <label for="ytTitle">כותרת ליוטיוב</label>
           <input type="text" id="ytTitle" maxlength="100">
@@ -350,7 +354,7 @@ function renderBoard() {
       el('div', {class: 'dayhead'}, el('span', {class: 'daynum', text: keyToDate(k).getUTCDate()}), el('span', {class: 'dayname', text: DAYS[i]})), body));
   }
 }
-const kindLabel = p => p.kind === 'video' ? 'סרטון' : (p.count > 1 ? `קרוסלה, ${p.count} תמונות` : 'תמונה');
+const kindLabel = p => p.kind === 'video' ? ((p.options || {}).ig_trial ? 'סרטון, Trial Reel' : 'סרטון') : (p.count > 1 ? `קרוסלה, ${p.count} תמונות` : 'תמונה');
 function byBrand(targets) { const m = new Map(); for (const t of targets) { if (!m.has(t.brand)) m.set(t.brand, []); m.get(t.brand).push(t); } return m; }
 function ticket(p, now) {
   const done = p.targets.every(t => t.status === 'published');
@@ -436,7 +440,12 @@ function renderDest() {
     box.append(row);
   }
 }
-function syncYt() { $('#ytField').hidden = !document.querySelector('#dest input[data-platform=youtube]:checked'); }
+function syncYt() {
+  $('#ytField').hidden = !document.querySelector('#dest input[data-platform=youtube]:checked');
+  const video = picked.some(isVideo) || /\.(mp4|mov|m4v|webm)(\?|$)/im.test($('#urls').value);
+  $('#trialField').hidden = !(video && document.querySelector('#dest input[data-platform=instagram]:checked'));
+}
+$('#urls').addEventListener('input', syncYt);
 function resetWhen() {
   const d = new Date(Date.now() + 3600e3); d.setMinutes(0, 0, 0);
   $('#date').value = dayKey(d); $('#time').value = hhmm(d);
@@ -451,6 +460,7 @@ $('#postForm').addEventListener('submit', e => {
   picked.forEach(f => fd.append('files', f));
   fd.append('urls', $('#urls').value); fd.append('caption', $('#caption').value); fd.append('yt_title', $('#ytTitle').value);
   fd.append('account_ids', ids.join(','));
+  if (!$('#trialField').hidden && $('#trialChk').checked) fd.append('ig_trial', '1');
   const now = $('#nowChk').checked;
   fd.append('scheduled_at', now ? 'now' : $('#date').value + 'T' + $('#time').value);
   const xhr = new XMLHttpRequest(), btn = $('#submitBtn'), prog = $('#prog');

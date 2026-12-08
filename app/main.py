@@ -432,7 +432,29 @@ def _parse_when(value: str) -> str:
     return local.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-async def _create_post(accs, caption, yt_title, when, files, url_list) -> int:
+def _clean_options(options, kind: str, n_media: int) -> dict:
+    """Keep only options that apply to this post, and reject ones that would be silently ignored."""
+    o, out = options or {}, {}
+    trial = o.get("ig_trial")
+    if trial:
+        if trial not in ("SS_PERFORMANCE", "MANUAL"):
+            raise HTTPException(400, "Trial Reel: ערך לא תקין (SS_PERFORMANCE או MANUAL)")
+        if kind != "video":
+            raise HTTPException(400, "Trial Reel אפשרי רק לסרטון")
+        out["ig_trial"] = trial
+    alts = [str(a) for a in (o.get("alt_texts") or [])]
+    if alts:
+        if kind != "images" or len(alts) != n_media:
+            raise HTTPException(400, f"טקסט חלופי: צריך טקסט אחד לכל תמונה ({n_media}), התקבלו {len(alts)}")
+        out["alt_texts"] = alts
+    if o.get("yt_tags"):
+        out["yt_tags"] = [str(t) for t in o["yt_tags"]]
+    if o.get("yt_category"):
+        out["yt_category"] = str(o["yt_category"])
+    return out
+
+
+async def _create_post(accs, caption, yt_title, when, files, url_list, options=None) -> int:
     """Shared by the web form and the automation API: store media, validate the mix, queue targets."""
     if not accs:
         raise HTTPException(400, "לא נבחר אף יעד")
@@ -479,8 +501,9 @@ async def _create_post(accs, caption, yt_title, when, files, url_list) -> int:
         raise
 
     post_id = db.ex(
-        "INSERT INTO posts(kind,caption,yt_title,media,media_token,scheduled_at,created_at) VALUES(?,?,?,?,?,?,?)",
-        (kind, caption, yt_title.strip(), json.dumps(media_items), token, when, db.now_iso()),
+        "INSERT INTO posts(kind,caption,yt_title,media,media_token,scheduled_at,created_at,options) VALUES(?,?,?,?,?,?,?,?)",
+        (kind, caption, yt_title.strip(), json.dumps(media_items), token, when, db.now_iso(),
+         json.dumps(_clean_options(options, kind, len(media_items)), ensure_ascii=False)),
     )
     for a in accs:
         db.ex("INSERT INTO targets(post_id,account_id) VALUES(?,?)", (post_id, a["id"]))
@@ -495,6 +518,7 @@ async def create_post(
     scheduled_at: str = Form(""),
     account_ids: str = Form(""),
     urls: str = Form(""),
+    ig_trial: str = Form(""),
     files: list[UploadFile] = File(default=[]),
 ):
     require_login(request)
@@ -503,6 +527,7 @@ async def create_post(
     post_id = await _create_post(
         accs, caption, yt_title, _parse_when(scheduled_at),
         [f for f in files if f.filename], [u.strip() for u in urls.splitlines() if u.strip()],
+        {"ig_trial": "SS_PERFORMANCE"} if ig_trial else None,
     )
     return {"ok": True, "id": post_id}
 
@@ -528,9 +553,10 @@ def new_token(request: Request):
 
 
 def _post_status(post_id: int) -> dict:
-    post = db.one("SELECT id, kind, scheduled_at FROM posts WHERE id=?", (post_id,))
+    post = db.one("SELECT id, kind, scheduled_at, options FROM posts WHERE id=?", (post_id,))
     if not post:
         raise HTTPException(404, "post not found")
+    post["options"] = json.loads(post["options"] or "{}")
     post["targets"] = db.q(
         """SELECT a.brand, a.platform, a.name, t.status, t.attempts, t.error, t.result_url, t.published_at
            FROM targets t JOIN accounts a ON a.id=t.account_id WHERE t.post_id=?""",
@@ -608,6 +634,7 @@ def list_posts(request: Request, start: str = "", end: str = ""):
             {
                 "id": p["id"], "kind": p["kind"], "caption": p["caption"], "yt_title": p["yt_title"],
                 "scheduled_at": p["scheduled_at"], "count": len(media_list), "thumb": thumb,
+                "options": json.loads(p.get("options") or "{}"),
                 "targets": by_post.get(p["id"], []),
             }
         )
@@ -696,6 +723,10 @@ MCP_TOOLS = [
                 "caption": {"type": "string"},
                 "youtube_title": {"type": "string", "description": "Required when YouTube is a target; max 100 characters"},
                 "publish_at": {"type": "string", "description": "'YYYY-MM-DDTHH:MM' in Asia/Jerusalem, or 'now'"},
+                "instagram_trial_reel": {"type": "string", "enum": ["SS_PERFORMANCE", "MANUAL"], "description": "Video only: publish the Instagram reel as a Trial Reel (non-followers first). If Instagram refuses, the post fails rather than going out as a regular reel."},
+                "image_alt_texts": {"type": "array", "items": {"type": "string"}, "description": "Images only: one alt text per image, same order as media_urls (used on Instagram)."},
+                "youtube_tags": {"type": "array", "items": {"type": "string"}},
+                "youtube_category_id": {"type": "string", "description": "YouTube category id, e.g. '24' Entertainment, '10' Music. Default '22'."},
             },
             "required": ["channel", "platforms", "media_urls", "caption", "publish_at"],
             "additionalProperties": False,
@@ -764,8 +795,12 @@ async def _mcp_tool(name: str, args: dict):
             # A past time would publish immediately; make that an explicit choice instead of a typo's side effect.
             raise HTTPException(400, f"publish_at {when_raw} is in the past (Asia/Jerusalem). Use 'now' to publish immediately.")
         urls = [str(u) for u in args.get("media_urls") or []]
+        if args.get("instagram_trial_reel") and "instagram" not in wanted:
+            raise HTTPException(400, "instagram_trial_reel was set but instagram is not among the platforms")
         post_id = await _create_post(
-            [have[w] for w in wanted], str(args.get("caption", "")), str(args.get("youtube_title", "")), when, [], urls
+            [have[w] for w in wanted], str(args.get("caption", "")), str(args.get("youtube_title", "")), when, [], urls,
+            {"ig_trial": args.get("instagram_trial_reel"), "alt_texts": args.get("image_alt_texts"),
+             "yt_tags": args.get("youtube_tags"), "yt_category": args.get("youtube_category_id")},
         )
         return _post_view(post_id)
     if name == "get_post_status":

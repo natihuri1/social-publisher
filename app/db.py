@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS posts (
   media_token TEXT NOT NULL,
   scheduled_at TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  media_deleted INTEGER NOT NULL DEFAULT 0
+  media_deleted INTEGER NOT NULL DEFAULT 0,
+  options TEXT NOT NULL DEFAULT '{}'
 );
 CREATE TABLE IF NOT EXISTS targets (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -66,6 +67,9 @@ def conn() -> sqlite3.Connection:
         _conn.execute("PRAGMA journal_mode=WAL")
         _conn.execute("PRAGMA foreign_keys=ON")
         _conn.executescript(SCHEMA)
+        # Databases created before per-post options existed get the column added in place.
+        if "options" not in [r[1] for r in _conn.execute("PRAGMA table_info(posts)")]:
+            _conn.execute("ALTER TABLE posts ADD COLUMN options TEXT NOT NULL DEFAULT '{}'")
     return _conn
 
 

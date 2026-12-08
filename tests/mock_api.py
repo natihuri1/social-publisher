@@ -7,6 +7,7 @@ from starlette.routing import Route
 
 seq = itertools.count(1000)
 LOG = []          # every publishing call, for assertions
+FLAGS = {}        # switches the tests flip to simulate platform refusals
 FETCHED = []      # media URLs the mock pulled, proving they are publicly reachable
 
 async def fetch(url):
@@ -37,6 +38,8 @@ async def node_post(request):
     LOG.append((node, edge, {k: v for k, v in f.items() if k != "access_token"}))
     if node == "PBAD":
         return JSONResponse({"error": {"message": "Page is restricted", "code": 200}}, status_code=400)
+    if FLAGS.get("reject_trial") and "trial_params" in f:
+        return JSONResponse({"error": {"message": "Trial reels are not available for this account", "code": 100}}, status_code=400)
     for key in ("url", "image_url", "video_url", "file_url"):
         if key in f and not await fetch(f[key]):
             return JSONResponse({"error": {"message": f"cannot fetch {key}", "code": 9004}}, status_code=400)
@@ -73,13 +76,22 @@ async def yt_channels(request):
 
 async def yt_start(request):
     body = await request.json()
-    LOG.append(("youtube", "start", {"title": body["snippet"]["title"], "privacy": body["status"]["privacyStatus"], "len": request.headers.get("x-upload-content-length")}))
+    entry = {"title": body["snippet"]["title"], "privacy": body["status"]["privacyStatus"], "len": request.headers.get("x-upload-content-length")}
+    if "tags" in body["snippet"]: entry["tags"] = body["snippet"]["tags"]
+    if body["snippet"].get("categoryId") != "22": entry["category"] = body["snippet"]["categoryId"]
+    LOG.append(("youtube", "start", entry))
     return Response(status_code=200, headers={"Location": "http://127.0.0.1:9001/ytput"})
 
 async def yt_put(request):
     data = await request.body()
     LOG.append(("youtube", "put", {"bytes": len(data)}))
     return JSONResponse({"id": "YTVID", "status": {"privacyStatus": "public"}})
+
+async def flags(request):
+    FLAGS.update(await request.json()); return JSONResponse(FLAGS)
+
+async def sample_video(request):
+    return Response(b"\x00" * 20000, media_type="video/mp4")
 
 async def dump(request):
     return JSONResponse({"log": LOG, "fetched": FETCHED})
@@ -93,7 +105,7 @@ app = Starlette(routes=[
     Route("/yt/channels", yt_channels),
     Route("/ytstart", yt_start, methods=["POST"]),
     Route("/ytput", yt_put, methods=["PUT"]),
-    Route("/_dump", dump),
+    Route("/_dump", dump), Route("/_flags", flags, methods=["POST"]), Route("/sample.mp4", sample_video),
     Route("/v25.0/{node}/{edge}", node_post, methods=["POST"]),
     Route("/v25.0/{node}", node_get),
 ])

@@ -23,6 +23,7 @@ b = io.BytesIO(); Image.new("RGB", (1080, 1350), "teal").save(b, "PNG")
 fb = next(a for a in c.get("/api/accounts").json() if a["external_id"] == "P1")
 r = c.post("/api/posts", data={"account_ids": str(fb["id"]), "scheduled_at": "2031-01-01T10:00"}, files=[("files", ("a.png", b.getvalue(), "image/png"))])
 img = B + next(p for p in c.get("/api/posts").json() if p["id"] == r.json()["id"])["thumb"]
+VIDEO = "http://127.0.0.1:9001/sample.mp4"
 
 anon = httpx.Client(base_url=B, timeout=30)
 init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
@@ -73,6 +74,38 @@ async def main():
             check("'now' post gets published, with links", all(t["status"] == "published" and t["result_url"] for t in st["targets"]), str(st))
             lst = json.loads(txt(await call("list_posts", {"from_date": "2031-06-01", "to_date": "2031-06-01"})))
             check("list_posts finds the future post by Israel date", [p["id"] for p in lst] == [fut["id"]] and lst[0]["caption"] == "עובדה יומית", str(lst))
+            r = await call("schedule_post", {"channel": "Alien Music Lab", "platforms": ["facebook"], "media_urls": [img], "caption": "x", "publish_at": "now", "instagram_trial_reel": "SS_PERFORMANCE"})
+            check("trial reel without instagram target is refused", r.is_error, txt(r))
+            r = await call("schedule_post", {"channel": "Alien Music Lab", "platforms": ["instagram"], "media_urls": [img], "caption": "x", "publish_at": "now", "instagram_trial_reel": "SS_PERFORMANCE"})
+            check("trial reel on an image is refused", r.is_error, txt(r))
+            r = await call("schedule_post", {"channel": "Alien Music Lab", "platforms": ["instagram"], "media_urls": [img, img], "caption": "x", "publish_at": "now", "image_alt_texts": ["only one"]})
+            check("alt text count must match image count", r.is_error, txt(r))
+            r = await call("schedule_post", {"channel": "Alien Music Lab", "platforms": ["facebook", "instagram"], "media_urls": [img, img], "caption": "alt carousel", "publish_at": "now", "image_alt_texts": ["first alt", "second alt"]})
+            alt_id = json.loads(txt(r))["id"]
+            r = await call("schedule_post", {"channel": "Alien Music Lab", "platforms": ["facebook", "instagram"], "media_urls": [VIDEO], "caption": "trial", "publish_at": "now", "instagram_trial_reel": "SS_PERFORMANCE"})
+            trial = json.loads(txt(r)); check("trial reel queued and echoed in options", not r.is_error and trial["options"] == {"ig_trial": "SS_PERFORMANCE"}, txt(r))
+            r = await call("schedule_post", {"channel": "Alien Music Lab", "platforms": ["youtube"], "media_urls": [VIDEO], "caption": "desc", "youtube_title": "T", "publish_at": "now", "youtube_tags": ["a", "b"], "youtube_category_id": "24"})
+            yt_id = json.loads(txt(r))["id"]
+            await asyncio.sleep(8)
+            log = httpx.get("http://127.0.0.1:9001/_dump").json()["log"]
+            check("alt texts reach Instagram per carousel item", [x[2].get("alt_text") for x in log if x[0] == "IG1" and x[2].get("is_carousel_item") and x[2].get("alt_text")] == ["first alt", "second alt"])
+            tr = [x[2] for x in log if x[0] == "IG1" and x[2].get("trial_params")]
+            check("trial_params sent to Instagram as JSON", len(tr) == 1 and json.loads(tr[0]["trial_params"]) == {"graduation_strategy": "SS_PERFORMANCE"} and tr[0]["media_type"] == "REELS", str(tr))
+            check("regular reels carry no trial_params", all("trial_params" not in x[2] for x in log if x[0] == "IG1" and x[2].get("caption") == "now post"))
+            ys = [x[2] for x in log if x[0] == "youtube" and x[1] == "start"]
+            check("YouTube tags and category sent", ys and ys[-1].get("tags") == ["a", "b"] and ys[-1].get("category") == "24", str(ys))
+            for pid in (alt_id, trial["id"], yt_id):
+                st2 = json.loads(txt(await call("get_post_status", {"post_id": pid})))
+                check(f"post {pid} published on all targets", all(x["status"] == "published" for x in st2["targets"]), str(st2))
+            # Instagram refusing trial reels must fail the target, never publish a regular reel
+            httpx.post("http://127.0.0.1:9001/_flags", json={"reject_trial": True})
+            r = await call("schedule_post", {"channel": "Alien Music Lab", "platforms": ["instagram"], "media_urls": [VIDEO], "caption": "trial refused", "publish_at": "now", "instagram_trial_reel": "SS_PERFORMANCE"})
+            rid = json.loads(txt(r))["id"]; await asyncio.sleep(5)
+            st3 = json.loads(txt(await call("get_post_status", {"post_id": rid})))["targets"][0]
+            log = httpx.get("http://127.0.0.1:9001/_dump").json()["log"]
+            refused = [x[2] for x in log if x[0] == "IG1" and x[2].get("caption") == "trial refused"]
+            check("refused trial reel: two attempts (with and without share_to_feed), no regular reel, error kept", st3["status"] != "published" and "Trial Reel" in (st3["error"] or "") and len(refused) == 2 and all("trial_params" in x for x in refused) and "share_to_feed" in refused[0] and "share_to_feed" not in refused[1], str(st3) + str(refused))
+            httpx.post("http://127.0.0.1:9001/_flags", json={"reject_trial": False})
             r = await call("cancel_post", {"post_id": now_id})
             check("published post cannot be cancelled", r.is_error, txt(r))
             r = await call("cancel_post", {"post_id": fut["id"]})
