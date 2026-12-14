@@ -100,6 +100,53 @@ check("Meta fetched every media URL successfully", d["fetched"] and all(s in (20
 
 r = c.post("/api/posts", data={"account_ids": f"{fb['id']}", "scheduled_at": "2031-03-01T10:00", "caption": "keep"}, files=[("files", ("k.png", png("orange"), "image/png"))])
 thumb_keep = next(p for p in c.get("/api/posts").json() if p["id"] == r.json()["id"])["thumb"]
+# video with a cover image -> FB + IG + YT
+dump = lambda: httpx.get("http://127.0.0.1:9001/_dump").json()
+flag0 = lambda **kw: httpx.post("http://127.0.0.1:9001/_flags", json=kw)
+all3 = f"{fb['id']},{ig['id']},{yt['id']}"
+clip = lambda: ("files", ("clip.mp4", b"\x00" * 300_000, "video/mp4"))
+r = c.post("/api/posts", data={"account_ids": f"{fb['id']},{ig['id']}", "scheduled_at": "now", "caption": "x"},
+           files=[("files", ("a.png", png("red"), "image/png")), ("cover", ("cover.png", png("purple"), "image/png"))])
+check("cover on an image post rejected", r.status_code == 400, r.text)
+r = c.post("/api/posts", data={"account_ids": all3, "scheduled_at": "now", "caption": "x", "yt_title": "t"}, files=[clip(), ("cover", ("cover.txt", b"not an image", "text/plain"))])
+check("cover that is not an image rejected", r.status_code == 400, r.text)
+r = c.post("/api/posts", data={"account_ids": all3, "scheduled_at": "now", "caption": "x", "yt_title": "t"}, files=[clip(), ("cover", ("cover.png", b"broken", "image/png"))])
+check("broken cover image rejected", r.status_code == 400, r.text)
+r = c.post("/api/posts", data={"account_ids": all3, "scheduled_at": "2031-04-01T10:00", "caption": "cover later", "yt_title": "Later"}, files=[clip(), ("cover", ("cover.png", png("purple"), "image/png"))])
+later = next(p for p in c.get("/api/posts").json() if p["id"] == r.json()["id"])
+check("pending video shows its cover on the board", later["options"].get("cover") == "999.jpg" and later["thumb"].endswith("/999.jpg") and anon.get(later["thumb"]).content[:3] == b"\xff\xd8\xff", str(later))
+n_before = len(dump()["log"])
+r = c.post("/api/posts", data={"account_ids": all3, "scheduled_at": "now", "caption": "with cover", "yt_title": "Cover Short"}, files=[clip(), ("cover", ("cover.png", png("purple"), "image/png"))])
+check("video with cover accepted", r.status_code == 200, r.text); cov = r.json().get("id")
+time.sleep(9)
+posts = {p["id"]: p for p in c.get("/api/posts").json()}
+check("video with cover published everywhere, no notes", st(cov) == [("facebook", "published"), ("instagram", "published"), ("youtube", "published")] and all(not t["error"] for t in posts[cov]["targets"]), str(posts[cov]["targets"]))
+d = dump(); new = d["log"][n_before:]
+igc = [x[2] for x in new if x[0] == "IG1" and x[2].get("media_type") == "REELS"]
+check("Instagram reel container carries cover_url", len(igc) == 1 and igc[0].get("cover_url", "").endswith("/999.jpg"), str(igc))
+check("Instagram could fetch the cover", any(u.endswith("/999.jpg") and s in (200, 206) for u, s, _ in d["fetched"]))
+th = [x for x in new if x[1] == "thumbnails"]
+check("Facebook thumbnail set once, preferred, as JPEG, on the reel's video id", len(th) == 1 and th[0][2].get("is_preferred") == "true" and th[0][2]["source"]["jpeg"] and th[0][0] in posts[cov]["targets"][[t["platform"] for t in posts[cov]["targets"]].index("facebook")]["result_url"], str(th))
+yth = [x[2] for x in new if x[0] == "youtube" and x[1] == "thumb"]
+proc = [x[2] for x in new if x[0] == "youtube" and x[1] == "processing"]
+check("YouTube thumbnail set after processing finished", len(yth) == 1 and yth[0]["videoId"] == "YTVID" and yth[0]["jpeg"] and yth[0]["type"] == "image/jpeg" and yth[0]["auth"] == "Bearer " and len(proc) == 2, str(yth) + str(proc))
+check("posts without a cover never touched thumbnails", not any(x[1] in ("thumbnails", "thumb") for x in d["log"][:n_before]) and not any("cover_url" in x[2] for x in d["log"][:n_before] if isinstance(x[2], dict)))
+# platforms refusing the cover: the video stays published once, with a note
+flag0(reject_thumb=True, reject_yt_thumb=True); n_before = len(dump()["log"])
+r = c.post("/api/posts", data={"account_ids": f"{fb['id']},{yt['id']}", "scheduled_at": "now", "caption": "cover refused", "yt_title": "Refused"}, files=[clip(), ("cover", ("cover.png", png("purple"), "image/png"))])
+ref = r.json().get("id"); time.sleep(9)
+posts = {p["id"]: p for p in c.get("/api/posts").json()}
+new = dump()["log"][n_before:]
+check("refused cover: video published, note explains, no retry", st(ref) == [("facebook", "published"), ("youtube", "published")] and all("קאבר" in (t["error"] or "") and t["attempts"] == 0 and t["result_url"] for t in posts[ref]["targets"]), str(posts[ref]["targets"]))
+check("refused cover: uploaded exactly once per platform", [x[2].get("upload_phase") for x in new if x[1] == "video_reels"] == ["start", "finish"] and sum(1 for x in new if x[0] == "youtube" and x[1] == "put") == 1, str(new))
+flag0(reject_thumb=False, reject_yt_thumb=False, reject_cover=True)
+r = c.post("/api/posts", data={"account_ids": f"{ig['id']}", "scheduled_at": "now", "caption": "ig cover refused"}, files=[clip(), ("cover", ("cover.png", png("purple"), "image/png"))])
+igref = r.json().get("id"); time.sleep(5)
+t = next(p for p in c.get("/api/posts").json() if p["id"] == igref)["targets"][0]
+check("Instagram refusing the cover fails the target instead of posting without it", t["status"] == "pending" and t["attempts"] == 1 and "cover" in (t["error"] or "") and not t["result_url"], str(t))
+flag0(reject_cover=False)
+c.delete(f"/api/posts/{igref}"); c.delete(f"/api/posts/{later['id']}")
+
 # edit + delete
 check("reschedule pending post", c.patch(f"/api/posts/{fut}", json={"scheduled_at": "2031-02-01T09:00"}).status_code == 200)
 p = next(p for p in c.get("/api/posts").json() if p["id"] == fut)
@@ -118,6 +165,10 @@ check("wrong token refused", api.get("/api/v1/accounts", headers={"Authorization
 check("token lists accounts without secrets", api.get("/api/v1/accounts", headers=H).status_code == 200 and all("token" not in a for a in api.get("/api/v1/accounts", headers=H).json()))
 r = api.post("/api/v1/posts", headers=H, json={"targets": [{"brand": "alien music lab", "platform": "instagram"}, {"brand": "Nope", "platform": "instagram"}], "media_urls": [B + thumb_keep], "caption": "x"})
 check("unknown target rejects the whole post", r.status_code == 400 and "Nope" in r.text, r.text)
+r = api.post("/api/v1/posts", headers=H, json={"targets": [{"brand": "alien music lab", "platform": "instagram"}], "media_urls": ["http://127.0.0.1:9001/sample.mp4"], "cover_url": B + thumb_keep, "caption": "api cover", "scheduled_at": "2031-05-01T10:00"})
+check("API accepts cover_url for a video", r.status_code == 200 and r.json()["options"].get("cover") == "999.jpg", r.text)
+r = api.post("/api/v1/posts", headers=H, json={"targets": [{"brand": "alien music lab", "platform": "instagram"}], "media_urls": [B + thumb_keep], "cover_url": B + thumb_keep, "caption": "x", "scheduled_at": "2031-05-01T10:00"})
+check("API refuses cover_url on an image post", r.status_code == 400, r.text)
 r = api.post("/api/v1/posts", headers=H, json={"targets": [{"brand": "alien music lab", "platform": "instagram"}, {"brand": "Alien Music Lab", "platform": "facebook"}], "media_urls": [B + thumb_keep], "caption": "from a scheduled task", "scheduled_at": "now"})
 check("API post accepted", r.status_code == 200 and len(r.json()["targets"]) == 2, r.text)
 pid = r.json()["id"]; time.sleep(6)

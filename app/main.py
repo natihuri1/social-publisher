@@ -43,6 +43,8 @@ GOOGLE_USERINFO = os.environ.get("GOOGLE_USERINFO_URL", "https://openidconnect.g
 GOOGLE_SCOPES = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".bmp", ".gif"}
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm"}
+COVER_INDEX = 999  # the cover is stored beside the media as 999.jpg, outside the media list
+COVER_MAX_BYTES = 8 * 1024 * 1024  # Instagram's limit for a reel cover
 
 
 def public_url() -> str:
@@ -536,7 +538,29 @@ def _clean_options(options, kind: str, n_media: int) -> dict:
     return out
 
 
-async def _create_post(accs, caption, yt_title, when, files, url_list, options=None) -> int:
+async def _store_cover(folder: Path, cover_file, cover_url: str) -> str:
+    """Save the cover image of a video as a JPEG in the post's media folder and return its file name."""
+    if cover_file is not None:
+        if _kind_of(cover_file.filename, cover_file.content_type or "") != "image":
+            raise HTTPException(400, "הקאבר חייב להיות קובץ תמונה")
+        tmp, total = folder / "cover.part", 0
+        with open(tmp, "wb") as out:
+            while chunk := await cover_file.read(1024 * 1024):
+                total += len(chunk)
+                if total > 50 * 1024 * 1024:
+                    raise HTTPException(400, "תמונת הקאבר גדולה מדי")
+                out.write(chunk)
+        item = _finalise(tmp, folder, COVER_INDEX, "image", "")
+    else:
+        item = await _download(cover_url, folder, COVER_INDEX)
+        if item["kind"] != "image":
+            raise HTTPException(400, f"cover_url must point to an image file: {cover_url}")
+    if (folder / item["file"]).stat().st_size > COVER_MAX_BYTES:
+        raise HTTPException(400, "תמונת הקאבר גדולה מ-8MB אחרי המרה ל-JPEG. הקטן אותה.")
+    return item["file"]
+
+
+async def _create_post(accs, caption, yt_title, when, files, url_list, options=None, cover_file=None, cover_url="") -> int:
     """Shared by the web form and the automation API: store media, validate the mix, queue targets."""
     if not accs:
         raise HTTPException(400, "לא נבחר אף יעד")
@@ -578,6 +602,12 @@ async def _create_post(accs, caption, yt_title, when, files, url_list, options=N
             raise HTTPException(400, "קרוסלה באינסטגרם מוגבלת ל-10 תמונות")
         if kind == "video" and "youtube" in platforms and not (yt_title.strip() or caption.strip()):
             raise HTTPException(400, "חסרה כותרת ליוטיוב")
+        opts = _clean_options(options, kind, len(media_items))
+        cover_url = (cover_url or "").strip()
+        if cover_file is not None or cover_url:
+            if kind != "video":
+                raise HTTPException(400, "קאבר אפשרי רק לסרטון (cover is for video posts only)")
+            opts["cover"] = await _store_cover(folder, cover_file, cover_url)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
@@ -585,7 +615,7 @@ async def _create_post(accs, caption, yt_title, when, files, url_list, options=N
     post_id = db.ex(
         "INSERT INTO posts(kind,caption,yt_title,media,media_token,scheduled_at,created_at,options) VALUES(?,?,?,?,?,?,?,?)",
         (kind, caption, yt_title.strip(), json.dumps(media_items), token, when, db.now_iso(),
-         json.dumps(_clean_options(options, kind, len(media_items)), ensure_ascii=False)),
+         json.dumps(opts, ensure_ascii=False)),
     )
     for a in accs:
         db.ex("INSERT INTO targets(post_id,account_id) VALUES(?,?)", (post_id, a["id"]))
@@ -602,6 +632,7 @@ async def create_post(
     urls: str = Form(""),
     ig_trial: str = Form(""),
     files: list[UploadFile] = File(default=[]),
+    cover: UploadFile | None = File(default=None),
 ):
     require_login(request)
     ids = [int(x) for x in account_ids.split(",") if x.strip().isdigit()]
@@ -610,6 +641,7 @@ async def create_post(
         accs, caption, yt_title, _parse_when(scheduled_at),
         [f for f in files if f.filename], [u.strip() for u in urls.splitlines() if u.strip()],
         {"ig_trial": "SS_PERFORMANCE"} if ig_trial else None,
+        cover_file=cover if cover is not None and cover.filename else None,
     )
     return {"ok": True, "id": post_id}
 
@@ -676,6 +708,7 @@ async def v1_create(request: Request):
     post_id = await _create_post(
         accs, str(body.get("caption", "")), str(body.get("yt_title", "")),
         _parse_when(str(body.get("scheduled_at", ""))), [], urls,
+        cover_url=str(body.get("cover_url") or ""),
     )
     return _post_status(post_id)
 
@@ -710,13 +743,16 @@ def list_posts(request: Request, start: str = "", end: str = ""):
     for p in posts:
         media_list = json.loads(p["media"])
         thumb = None
+        options = json.loads(p.get("options") or "{}")
         if not p["media_deleted"] and p["kind"] == "images" and media_list:
             thumb = f"/m/{p['media_token']}/{media_list[0]['file']}"
+        elif not p["media_deleted"] and options.get("cover"):
+            thumb = f"/m/{p['media_token']}/{options['cover']}"
         out.append(
             {
                 "id": p["id"], "kind": p["kind"], "caption": p["caption"], "yt_title": p["yt_title"],
                 "scheduled_at": p["scheduled_at"], "count": len(media_list), "thumb": thumb,
-                "options": json.loads(p.get("options") or "{}"),
+                "options": options,
                 "targets": by_post.get(p["id"], []),
             }
         )
@@ -794,7 +830,8 @@ MCP_TOOLS = [
         "description": (
             "Queue a post for one channel on one or more platforms. Media: exactly one video URL, or "
             "1-10 image URLs (carousel). YouTube accepts video only. publish_at is Asia/Jerusalem "
-            "local time 'YYYY-MM-DDTHH:MM', or 'now' to publish within a minute."
+            "local time 'YYYY-MM-DDTHH:MM', or 'now' to publish within a minute. For a video, cover_url "
+            "sets the cover image people see on the profile grid."
         ),
         "inputSchema": {
             "type": "object",
@@ -807,6 +844,7 @@ MCP_TOOLS = [
                 "publish_at": {"type": "string", "description": "'YYYY-MM-DDTHH:MM' in Asia/Jerusalem, or 'now'"},
                 "instagram_trial_reel": {"type": "string", "enum": ["SS_PERFORMANCE", "MANUAL"], "description": "Video only: publish the Instagram reel as a Trial Reel (non-followers first). If Instagram refuses, the post fails rather than going out as a regular reel."},
                 "image_alt_texts": {"type": "array", "items": {"type": "string"}, "description": "Images only: one alt text per image, same order as media_urls (used on Instagram)."},
+                "cover_url": {"type": "string", "description": "Video only: public URL of a cover image (JPEG or PNG, 9:16, e.g. 1080x1920; keep the text inside the centre 3:4 area, which is what the Instagram grid shows). Instagram uses it as the reel cover. On Facebook and YouTube it is set as the thumbnail after the video is live, best effort: if that fails the video stays published and the status carries a note. A cover cannot be added or changed after the post is published."},
                 "youtube_tags": {"type": "array", "items": {"type": "string"}},
                 "youtube_category_id": {"type": "string", "description": "YouTube category id, e.g. '24' Entertainment, '10' Music. Default '22'."},
             },
@@ -883,6 +921,7 @@ async def _mcp_tool(name: str, args: dict):
             [have[w] for w in wanted], str(args.get("caption", "")), str(args.get("youtube_title", "")), when, [], urls,
             {"ig_trial": args.get("instagram_trial_reel"), "alt_texts": args.get("image_alt_texts"),
              "yt_tags": args.get("youtube_tags"), "yt_category": args.get("youtube_category_id")},
+            cover_url=str(args.get("cover_url") or ""),
         )
         return _post_view(post_id)
     if name == "get_post_status":

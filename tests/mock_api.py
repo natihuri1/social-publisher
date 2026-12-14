@@ -17,7 +17,13 @@ async def fetch(url):
         return r.status_code in (200, 206)
 
 async def form(request):
-    return dict(await request.form())
+    out = {}
+    for k, v in (await request.form()).items():
+        if hasattr(v, "read"):  # an uploaded file: keep what the tests need, in a JSON-friendly shape
+            data = await v.read()
+            v = {"file": v.filename, "type": v.content_type, "bytes": len(data), "jpeg": data[:3] == b"\xff\xd8\xff"}
+        out[k] = v
+    return out
 
 async def dialog(request):
     q = request.query_params
@@ -40,9 +46,15 @@ async def node_post(request):
         return JSONResponse({"error": {"message": "Page is restricted", "code": 200}}, status_code=400)
     if FLAGS.get("reject_trial") and "trial_params" in f:
         return JSONResponse({"error": {"message": "Trial reels are not available for this account", "code": 100}}, status_code=400)
-    for key in ("url", "image_url", "video_url", "file_url"):
+    if FLAGS.get("reject_cover") and "cover_url" in f:
+        return JSONResponse({"error": {"message": "The cover image could not be used", "code": 2207052}}, status_code=400)
+    for key in ("url", "image_url", "video_url", "file_url", "cover_url"):
         if key in f and not await fetch(f[key]):
             return JSONResponse({"error": {"message": f"cannot fetch {key}", "code": 9004}}, status_code=400)
+    if edge == "thumbnails":
+        if FLAGS.get("reject_thumb"):
+            return JSONResponse({"error": {"message": "(#200) Requires pages_manage_engagement permission", "code": 200}}, status_code=403)
+        return JSONResponse({"success": True})
     n = str(next(seq))
     if edge == "video_reels":
         if f.get("upload_phase") == "start":
@@ -90,6 +102,21 @@ async def yt_put(request):
     LOG.append(("youtube", "put", {"bytes": len(data)}))
     return JSONResponse({"id": "YTVID", "status": {"privacyStatus": "public"}})
 
+async def yt_videos(request):
+    # The first check of each video says "processing", the next one "succeeded".
+    vid = request.query_params.get("id")
+    seen = FLAGS.setdefault("_yt_seen", {})
+    seen[vid] = seen.get(vid, 0) + 1
+    LOG.append(("youtube", "processing", {"id": vid, "n": seen[vid]}))
+    return JSONResponse({"items": [{"id": vid, "processingDetails": {"processingStatus": "succeeded" if seen[vid] % 2 == 0 else "processing"}}]})
+
+async def yt_thumb(request):
+    data = await request.body()
+    if FLAGS.get("reject_yt_thumb"):
+        return JSONResponse({"error": {"message": "The authenticated user doesn't have permissions to upload and set custom video thumbnails.", "code": 403}}, status_code=403)
+    LOG.append(("youtube", "thumb", {"videoId": request.query_params.get("videoId"), "bytes": len(data), "jpeg": data[:3] == b"\xff\xd8\xff", "type": request.headers.get("content-type"), "auth": request.headers.get("authorization", "")[:7]}))
+    return JSONResponse({"kind": "youtube#thumbnailSetResponse", "items": [{}]})
+
 async def flags(request):
     FLAGS.update(await request.json()); return JSONResponse(FLAGS)
 
@@ -106,6 +133,7 @@ app = Starlette(routes=[
     Route("/rupload/{vid}", rupload, methods=["POST"]),
     Route("/gtoken", g_token, methods=["POST"]),
     Route("/yt/channels", yt_channels), Route("/guserinfo", g_userinfo),
+    Route("/yt/videos", yt_videos), Route("/ytthumb", yt_thumb, methods=["POST"]),
     Route("/ytstart", yt_start, methods=["POST"]),
     Route("/ytput", yt_put, methods=["PUT"]),
     Route("/_dump", dump), Route("/_flags", flags, methods=["POST"]), Route("/sample.mp4", sample_video),
