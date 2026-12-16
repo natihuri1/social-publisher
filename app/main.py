@@ -554,10 +554,32 @@ async def _store_cover(folder: Path, cover_file, cover_url: str) -> str:
     else:
         item = await _download(cover_url, folder, COVER_INDEX)
         if item["kind"] != "image":
+            (folder / item["file"]).unlink(missing_ok=True)
             raise HTTPException(400, f"cover_url must point to an image file: {cover_url}")
     if (folder / item["file"]).stat().st_size > COVER_MAX_BYTES:
         raise HTTPException(400, "תמונת הקאבר גדולה מ-8MB אחרי המרה ל-JPEG. הקטן אותה.")
     return item["file"]
+
+
+async def _set_cover(post_id: int, cover_url: str) -> None:
+    """Add or replace the cover of a video post that has not started publishing."""
+    post = db.one("SELECT * FROM posts WHERE id=?", (post_id,))
+    if not post:
+        raise HTTPException(404, "post not found")
+    if post["kind"] != "video":
+        raise HTTPException(400, "קאבר אפשרי רק לסרטון (cover is for video posts only)")
+    if post["media_deleted"] or db.one("SELECT COUNT(*) n FROM targets WHERE post_id=? AND status!='pending'", (post_id,))["n"]:
+        raise HTTPException(400, "this post already started or finished publishing; its cover can no longer be set from here")
+    if not (cover_url or "").strip():
+        raise HTTPException(400, "cover_url is required")
+    folder = db.MEDIA_DIR / post["media_token"]
+    try:
+        name = await _store_cover(folder, None, cover_url.strip())
+    finally:
+        (folder / f"dl{COVER_INDEX}.part").unlink(missing_ok=True)
+    opts = json.loads(post["options"] or "{}")
+    opts["cover"] = name
+    db.ex("UPDATE posts SET options=? WHERE id=?", (json.dumps(opts, ensure_ascii=False), post_id))
 
 
 async def _create_post(accs, caption, yt_title, when, files, url_list, options=None, cover_file=None, cover_url="") -> int:
@@ -854,6 +876,21 @@ MCP_TOOLS = [
         "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True},
     },
     {
+        "name": "set_post_cover",
+        "title": "Set the cover of a pending video",
+        "description": (
+            "Add or replace the cover image of a video post that has not started publishing. Same image "
+            "rules and per-platform behaviour as cover_url in schedule_post. Refused once the post is live."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"post_id": {"type": "integer"}, "cover_url": {"type": "string", "description": "Public URL of a JPEG or PNG, 9:16"}},
+            "required": ["post_id", "cover_url"],
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+    },
+    {
         "name": "get_post_status",
         "title": "Get post status",
         "description": "Status of one queued post per platform: pending, processing, published (with link) or failed (with reason).",
@@ -923,6 +960,10 @@ async def _mcp_tool(name: str, args: dict):
              "yt_tags": args.get("youtube_tags"), "yt_category": args.get("youtube_category_id")},
             cover_url=str(args.get("cover_url") or ""),
         )
+        return _post_view(post_id)
+    if name == "set_post_cover":
+        post_id = int(args.get("post_id", 0))
+        await _set_cover(post_id, str(args.get("cover_url") or ""))
         return _post_view(post_id)
     if name == "get_post_status":
         return _post_view(int(args.get("post_id", 0)))
