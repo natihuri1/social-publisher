@@ -14,6 +14,10 @@ GOOGLE_TOKEN_URL = os.environ.get("GOOGLE_TOKEN_URL", "https://oauth2.googleapis
 YT_UPLOAD_URL = os.environ.get(
     "YT_UPLOAD_URL", "https://www.googleapis.com/upload/youtube/v3/videos"
 )
+YT_API = os.environ.get("YT_API_BASE", "https://www.googleapis.com/youtube/v3")
+YT_THUMB_URL = os.environ.get(
+    "YT_THUMB_URL", "https://www.googleapis.com/upload/youtube/v3/thumbnails/set"
+)
 POLL_SECONDS = float(os.environ.get("POLL_SECONDS", "5"))
 TIMEOUT = httpx.Timeout(120.0, connect=30.0)
 
@@ -37,14 +41,25 @@ def _check(r: httpx.Response, what: str) -> dict:
     return data
 
 
+def _why(e: Exception) -> str:
+    return str(e) if isinstance(e, PublishError) else f"{type(e).__name__}: {e}"
+
+
+# Every publisher returns (link, note). The note is shown next to a post that did go live but not
+# exactly as asked. `live(link)` is called the moment the post is public, before any best-effort
+# extra such as a cover image, so a crash during the extra can never lead to a second upload.
+
 # ---------------------------------------------------------------- Facebook
 
-async def publish_facebook(account: dict, post: dict, media_urls: list[str]) -> str:
+async def publish_facebook(
+    account: dict, post: dict, media_urls: list[str], cover: Path | None = None, live=None
+) -> tuple[str, str | None]:
     page, token = account["external_id"], account["token"]
     async with httpx.AsyncClient(timeout=TIMEOUT) as c:
         if post["kind"] == "video":
             try:
-                return await _fb_reel(c, page, token, post, media_urls[0])
+                vid = await _fb_reel(c, page, token, post, media_urls[0])
+                url = f"https://www.facebook.com/reel/{vid}"
             except PublishError as reel_err:
                 # Not every video qualifies as a reel (length / aspect ratio): fall back to a regular video post.
                 try:
@@ -57,16 +72,19 @@ async def publish_facebook(account: dict, post: dict, media_urls: list[str]) -> 
                         },
                     )
                     vid = _check(r, "פייסבוק וידאו")["id"]
-                    return f"https://www.facebook.com/{page}/videos/{vid}"
+                    url = f"https://www.facebook.com/{page}/videos/{vid}"
                 except PublishError as video_err:
                     raise PublishError(f"{reel_err} | גיבוי כווידאו רגיל נכשל: {video_err}")
+            if live:
+                live(url)
+            return url, (await _fb_cover(c, vid, token, cover) if cover else None)
         if len(media_urls) == 1:
             r = await c.post(
                 f"{GRAPH}/{page}/photos",
                 data={"url": media_urls[0], "caption": post["caption"], "access_token": token},
             )
             d = _check(r, "פייסבוק תמונה")
-            return f"https://www.facebook.com/{d.get('post_id') or d['id']}"
+            return f"https://www.facebook.com/{d.get('post_id') or d['id']}", None
         ids = []
         for u in media_urls:
             r = await c.post(
@@ -78,10 +96,28 @@ async def publish_facebook(account: dict, post: dict, media_urls: list[str]) -> 
         for i, pid in enumerate(ids):
             data[f"attached_media[{i}]"] = json.dumps({"media_fbid": pid})
         r = await c.post(f"{GRAPH}/{page}/feed", data=data)
-        return f"https://www.facebook.com/{_check(r, 'פייסבוק פוסט')['id']}"
+        return f"https://www.facebook.com/{_check(r, 'פייסבוק פוסט')['id']}", None
+
+
+async def _fb_cover(c, video_id, token, cover: Path) -> str | None:
+    """Set the cover as the video's preferred thumbnail. The video is already public, so this never raises."""
+    try:
+        r = await c.post(
+            f"{GRAPH}/{video_id}/thumbnails",
+            data={"is_preferred": "true", "access_token": token},
+            files={"source": ("cover.jpg", cover.read_bytes(), "image/jpeg")},
+        )
+        _check(r, "פייסבוק קאבר")
+        return None
+    except Exception as e:  # noqa: BLE001
+        return (
+            f"הסרטון עלה, אבל הקאבר לא הוגדר בפייסבוק ({_why(e)}). "
+            "אם זו שגיאת הרשאה, ראה README: קאבר בפייסבוק."
+        )
 
 
 async def _fb_reel(c, page, token, post, url) -> str:
+    """Publish a reel and return its video id."""
     r = await c.post(
         f"{GRAPH}/{page}/video_reels", data={"upload_phase": "start", "access_token": token}
     )
@@ -114,7 +150,7 @@ async def _fb_reel(c, page, token, post, url) -> str:
             raise PublishError("פייסבוק ריל נדחה בעיבוד: " + ("; ".join(errs) or "ללא פירוט"))
         if vs in ("ready", "published") or (st.get("publishing_phase") or {}).get("status") == "complete":
             break
-    return f"https://www.facebook.com/reel/{video_id}"
+    return video_id
 
 
 # --------------------------------------------------------------- Instagram
@@ -134,7 +170,9 @@ async def _ig_wait(c, container_id, token, what):
     raise PublishError(f"{what}: העיבוד באינסטגרם לא הסתיים בזמן")
 
 
-async def publish_instagram(account: dict, post: dict, media_urls: list[str]) -> str:
+async def publish_instagram(
+    account: dict, post: dict, media_urls: list[str], cover_url: str | None = None
+) -> tuple[str, str | None]:
     ig, token = account["external_id"], account["token"]
     async with httpx.AsyncClient(timeout=TIMEOUT) as c:
         opts = json.loads(post.get("options") or "{}")
@@ -142,6 +180,9 @@ async def publish_instagram(account: dict, post: dict, media_urls: list[str]) ->
         alt = lambda i: {"alt_text": alts[i][:1000]} if i < len(alts) and alts[i] else {}
         if post["kind"] == "video":
             base = {"media_type": "REELS", "video_url": media_urls[0], "caption": post["caption"], "access_token": token}
+            if cover_url:
+                # The image shown on the profile grid and the Reels tab. Instagram only takes it here, at creation.
+                base["cover_url"] = cover_url
             trial = opts.get("ig_trial")
             if trial:
                 # Trial Reel: shown to non-followers first. Instagram may refuse share_to_feed alongside it,
@@ -194,9 +235,9 @@ async def publish_instagram(account: dict, post: dict, media_urls: list[str]) ->
         media_id = _check(r, "אינסטגרם פרסום")["id"]
         r = await c.get(f"{GRAPH}/{media_id}", params={"fields": "permalink", "access_token": token})
         try:
-            return r.json().get("permalink") or f"instagram:{media_id}"
+            return r.json().get("permalink") or f"instagram:{media_id}", None
         except Exception:
-            return f"instagram:{media_id}"
+            return f"instagram:{media_id}", None
 
 
 # ----------------------------------------------------------------- YouTube
@@ -227,7 +268,37 @@ async def _file_chunks(path: Path, size=1024 * 1024):
             yield chunk
 
 
-async def publish_youtube(account: dict, post: dict, media_paths: list[Path]) -> str:
+async def _yt_cover(c, access: str, video_id: str, cover: Path) -> str | None:
+    """Set the cover as the custom thumbnail. The video is already public, so this never raises."""
+    auth = {"Authorization": f"Bearer {access}"}
+    try:
+        # YouTube asks to wait until processing has finished, or a Short may not take the thumbnail.
+        ready = False
+        for _ in range(60):
+            r = await c.get(f"{YT_API}/videos", params={"part": "processingDetails", "id": video_id}, headers=auth)
+            items = _check(r, "יוטיוב (בדיקת עיבוד)").get("items") or []
+            state = ((items[0].get("processingDetails") or {}).get("processingStatus")) if items else None
+            if state == "succeeded":
+                ready = True
+                break
+            if state in ("failed", "terminated"):
+                return "הסרטון עלה, אבל יוטיוב לא סיים לעבד אותו ולכן הקאבר לא הוגדר."
+            await asyncio.sleep(POLL_SECONDS)
+        r = await c.post(
+            YT_THUMB_URL,
+            params={"videoId": video_id, "uploadType": "media"},
+            headers={**auth, "Content-Type": "image/jpeg"},
+            content=cover.read_bytes(),
+        )
+        _check(r, "יוטיוב קאבר")
+        return None if ready else "הקאבר נשלח ליוטיוב לפני שעיבוד הסרטון הסתיים, וייתכן שלא הוחל."
+    except Exception as e:  # noqa: BLE001
+        return f"הסרטון עלה, אבל הקאבר לא הוגדר ביוטיוב ({_why(e)})."
+
+
+async def publish_youtube(
+    account: dict, post: dict, media_paths: list[Path], cover: Path | None = None, live=None
+) -> tuple[str, str | None]:
     if post["kind"] != "video":
         raise PublishError("יוטיוב: אפשר להעלות רק וידאו")
     path = media_paths[0]
@@ -264,7 +335,12 @@ async def publish_youtube(account: dict, post: dict, media_paths: list[Path]) ->
         d = _check(r, "יוטיוב (העלאה)")
         status = (d.get("status") or {}).get("privacyStatus")
         url = f"https://youtu.be/{d['id']}"
+        notes = []
         if status and status != "public":
             # Uploaded, but YouTube did not make it public - surface that instead of reporting plain success.
-            return url + f"#privacy={status}"
-        return url
+            notes.append(f"הסרטון עלה אבל יוטיוב סימן אותו כ-{status} ולא כציבורי.")
+        if live:
+            live(url)
+        if cover:
+            notes.append(await _yt_cover(c, access, d["id"], cover))
+        return url, " ".join(n for n in notes if n) or None

@@ -25,7 +25,16 @@ def media_paths(post: dict):
     return [db.MEDIA_DIR / post["media_token"] / m["file"] for m in json.loads(post["media"])]
 
 
+def cover_name(post: dict) -> str | None:
+    return json.loads(post.get("options") or "{}").get("cover")
+
+
 def recover_interrupted() -> None:
+    # A target that already has its link went live before the restart; only a best-effort extra (the cover) was cut short.
+    db.ex(
+        "UPDATE targets SET status='published', error=? WHERE status='processing' AND result_url IS NOT NULL",
+        ("השרת הופעל מחדש אחרי שהפוסט עלה, לפני שהקאבר הוגדר. בדוק את הקאבר בעמוד.",),
+    )
     # A restart mid-publish leaves the outcome unknown; fail loudly rather than risk a duplicate post.
     db.ex(
         "UPDATE targets SET status='failed', error=? WHERE status='processing'",
@@ -40,23 +49,37 @@ async def _publish_target(target_id: int) -> None:
         account = db.one("SELECT * FROM accounts WHERE id=?", (t["account_id"],))
         if post["media_deleted"]:
             raise publishers.PublishError("קובצי המדיה כבר נמחקו. צור את הפוסט מחדש.")
+        cover = cover_name(post)
+        cover_path = db.MEDIA_DIR / post["media_token"] / cover if cover else None
+        cover_url = f"{public_url}/m/{post['media_token']}/{cover}" if cover else None
+
+        def live(link: str) -> None:
+            # Record the link as soon as the post is public, so nothing after this point can cause a second upload.
+            db.ex(
+                "UPDATE targets SET result_url=?, published_at=? WHERE id=?",
+                (link, db.now_iso(), target_id),
+            )
+
         if account["platform"] == "facebook":
-            url = await publishers.publish_facebook(account, post, media_urls(post))
+            url, note = await publishers.publish_facebook(account, post, media_urls(post), cover_path, live)
         elif account["platform"] == "instagram":
-            url = await publishers.publish_instagram(account, post, media_urls(post))
+            url, note = await publishers.publish_instagram(account, post, media_urls(post), cover_url)
         else:
-            url = await publishers.publish_youtube(account, post, media_paths(post))
-        note = None
-        if "#privacy=" in url:
-            url, privacy = url.split("#privacy=")
-            note = f"הסרטון עלה אבל יוטיוב סימן אותו כ-{privacy} ולא כציבורי."
+            url, note = await publishers.publish_youtube(account, post, media_paths(post), cover_path, live)
         db.ex(
-            "UPDATE targets SET status='published', result_url=?, error=?, published_at=? WHERE id=?",
+            "UPDATE targets SET status='published', result_url=?, error=?, published_at=COALESCE(published_at, ?) WHERE id=?",
             (url, note, db.now_iso(), target_id),
         )
     except Exception as e:  # noqa: BLE001 - every failure must land in the board, not in a dead task
         msg = str(e) if isinstance(e, publishers.PublishError) else f"{type(e).__name__}: {e}"
         log.warning("target %s failed: %s", target_id, msg)
+        if (db.one("SELECT result_url FROM targets WHERE id=?", (target_id,)) or {}).get("result_url"):
+            # Already public: never retry, a retry would post it twice.
+            db.ex(
+                "UPDATE targets SET status='published', error=? WHERE id=?",
+                (f"הפוסט עלה, אבל שלב אחרי הפרסום נכשל: {msg}"[:1000], target_id),
+            )
+            return
         t = db.one("SELECT attempts FROM targets WHERE id=?", (target_id,))
         attempts = (t["attempts"] if t else 0) + 1
         if attempts >= MAX_ATTEMPTS:

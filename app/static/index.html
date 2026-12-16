@@ -240,6 +240,11 @@ dialog::backdrop{background:rgba(28,39,24,.5)}
           <label class="chk"><input type="checkbox" id="trialChk">Trial Reel באינסטגרם</label>
           <p class="hint">הריל מוצג קודם למי שלא עוקב, ועובר לעוקבים אוטומטית אם הוא מצליח. אם אינסטגרם מסרב, הפוסט נכשל ולא יוצא כריל רגיל.</p>
         </div>
+        <div class="field" id="coverField" hidden>
+          <label for="coverInput">תמונת קאבר לסרטון (לא חובה)</label>
+          <input type="file" id="coverInput" accept="image/*">
+          <p class="hint">התמונה שרואים בקיר של העמוד. מומלץ 1080×1920, עם הטקסט במרכז. באינסטגרם היא נקבעת עם הפרסום. בפייסבוק וביוטיוב המערכת מנסה להגדיר אותה אחרי שהסרטון עלה, ואם זה נכשל תופיע הערה ליד הפוסט.</p>
+        </div>
         <div class="field" id="ytField" hidden>
           <label for="ytTitle">כותרת ליוטיוב</label>
           <input type="text" id="ytTitle" maxlength="100">
@@ -415,7 +420,7 @@ function renderBoard() {
       el('div', {class: 'dayhead'}, el('span', {class: 'daynum', text: keyToDate(k).getUTCDate()}), el('span', {class: 'dayname', text: DAYS[i]})), body));
   }
 }
-const kindLabel = p => p.kind === 'video' ? ((p.options || {}).ig_trial ? 'סרטון, Trial Reel' : 'סרטון') : (p.count > 1 ? `קרוסלה, ${p.count} תמונות` : 'תמונה');
+const kindLabel = p => p.kind === 'video' ? ((p.options || {}).ig_trial ? 'סרטון, Trial Reel' : 'סרטון') + ((p.options || {}).cover ? ', עם קאבר' : '') : (p.count > 1 ? `קרוסלה, ${p.count} תמונות` : 'תמונה');
 function byBrand(targets) { const m = new Map(); for (const t of targets) { if (!m.has(t.brand)) m.set(t.brand, []); m.get(t.brand).push(t); } return m; }
 function ticket(p, now) {
   const has = st => p.targets.some(t => t.status === st);
@@ -506,6 +511,7 @@ function syncYt() {
   $('#ytField').hidden = !document.querySelector('#dest input[data-platform=youtube]:checked');
   const video = picked.some(isVideo) || /\.(mp4|mov|m4v|webm)(\?|$)/im.test($('#urls').value);
   $('#trialField').hidden = !(video && document.querySelector('#dest input[data-platform=instagram]:checked'));
+  $('#coverField').hidden = !video;
 }
 $('#urls').addEventListener('input', syncYt);
 function resetWhen() {
@@ -523,6 +529,7 @@ $('#postForm').addEventListener('submit', e => {
   fd.append('urls', $('#urls').value); fd.append('caption', $('#caption').value); fd.append('yt_title', $('#ytTitle').value);
   fd.append('account_ids', ids.join(','));
   if (!$('#trialField').hidden && $('#trialChk').checked) fd.append('ig_trial', '1');
+  if (!$('#coverField').hidden && $('#coverInput').files[0]) fd.append('cover', $('#coverInput').files[0]);
   const now = $('#nowChk').checked;
   fd.append('scheduled_at', now ? 'now' : $('#date').value + 'T' + $('#time').value);
   const xhr = new XMLHttpRequest(), btn = $('#submitBtn'), prog = $('#prog');
@@ -532,7 +539,7 @@ $('#postForm').addEventListener('submit', e => {
     btn.disabled = false; prog.hidden = true;
     let d = {}; try { d = JSON.parse(xhr.responseText); } catch (_) {}
     if (xhr.status === 200) {
-      picked = []; renderFiles(); $('#urls').value = ''; $('#caption').value = ''; $('#ytTitle').value = '';
+      picked = []; $('#coverInput').value = ''; renderFiles(); $('#urls').value = ''; $('#caption').value = ''; $('#ytTitle').value = '';
       if (!now) { const k = $('#date').value; weekStart = addDays(k, -keyToDate(k).getUTCDay()); }
       show('board'); flash(now ? 'הפוסט נכנס לתור ויתפרסם תוך דקה' : 'הפוסט תוזמן', true);
     } else flash(d.error || 'ההעלאה נכשלה (' + xhr.status + ')');

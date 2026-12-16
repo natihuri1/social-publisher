@@ -13,11 +13,30 @@
     python -m venv .venv && .venv/bin/pip install -r requirements.txt
     DATA_DIR=./data .venv/bin/uvicorn app.main:app --port 8080
 
+## קאבר לסרטון
+
+לכל פוסט וידאו אפשר לצרף תמונת קאבר: בטופס בלוח (שדה "תמונת קאבר"), ב-API (`cover_url`) ובמחבר ל-Claude (`cover_url` ב-`schedule_post`).
+התמונה מומרת ל-JPEG ונשמרת ליד הסרטון עד שהפוסט עולה. מומלץ 1080×1920, עם הטקסט בתוך אזור 3:4 המרכזי, כי זה מה שרואים בקיר של אינסטגרם.
+
+| פלטפורמה | איך הקאבר מוגדר | אם זה נכשל |
+|---|---|---|
+| אינסטגרם | `cover_url` ביצירת הריל | הפוסט נכשל ולא עולה בלי קאבר |
+| פייסבוק | `POST /{video-id}/thumbnails` אחרי שהסרטון עלה | הסרטון נשאר באוויר, ומופיעה הערה ליד הפוסט |
+| יוטיוב | `thumbnails.set` אחרי שהעיבוד הסתיים | הסרטון נשאר באוויר, ומופיעה הערה ליד הפוסט |
+
+- לפוסט וידאו שעוד מחכה בתור אפשר להוסיף או להחליף קאבר דרך המחבר (`set_post_cover`).
+- אי אפשר להוסיף או להחליף קאבר לפוסט שכבר עלה.
+- קאבר בפייסבוק: לפי התיעוד של Meta נדרשות ההרשאות `pages_read_user_content` ו-`pages_manage_engagement`. הן לא ברשימת ברירת המחדל של `META_SCOPES`. אם מופיעה הערת הרשאה, מוסיפים אותן לאפליקציית Meta, מגדירים את `META_SCOPES` עם שתיהן ומחברים מחדש את Meta בלשונית "חשבונות".
+- קאבר ביוטיוב: דורש ערוץ שמורשה להעלות תמונות ממוזערות מותאמות אישית (ערוץ מאומת).
+- הקאבר בפייסבוק וביוטיוב נבדק מול שרת הדמה בלבד, לא מול הפלטפורמות עצמן.
+
 ## בדיקות
 
-    .venv/bin/uvicorn tests.mock_api:app --port 9001 &
-    # להריץ את האפליקציה עם משתני הסביבה שבראש tests/run_flow.py, ואז:
-    .venv/bin/python tests/run_flow.py
+    python -m venv .venv && .venv/bin/pip install -r requirements.txt starlette mcp
+    tests/run.sh flow    # הלוח, ה-API והפרסום
+    tests/run.sh mcp     # המחבר ל-Claude
+
+הסקריפט מפעיל את שרת הדמה (`tests/mock_api.py`) ואפליקציה נקייה עם משתני הסביבה המתאימים, ועוצר אותם בסוף.
 
 ## משתני סביבה
 
@@ -29,11 +48,12 @@
 | `APP_TZ` | `Asia/Jerusalem` | אזור הזמן של שעות התזמון |
 | `OWNER_EMAIL` | ריק | חשבון ה-Google היחיד שמורשה להיכנס ללוח (`/studio`). בלי ערך, כניסה עם Google כבויה |
 | `MAX_UPLOAD_MB` | `1024` | גודל קובץ מרבי |
+| `META_SCOPES` | ראה `app/main.py` | ההרשאות שמבקשים בחיבור Meta |
 
 פרטי האפליקציות של Meta ו-Google מוזנים בלשונית "הגדרות" בממשק, לא כמשתני סביבה.
 
 ## מחבר ל-Claude (MCP)
 
 בלשונית "הגדרות" יוצרים כתובת מחבר (`/mcp/<סוד>`) ומוסיפים אותה ב-Claude כמחבר מותאם אישית.
-הכלים: `list_channels`, `schedule_post`, `get_post_status`, `list_posts`, `cancel_post`.
+הכלים: `list_channels`, `schedule_post`, `set_post_cover`, `get_post_status`, `list_posts`, `cancel_post`.
 בדיקה: `tests/run_mcp.py` (דורש את חבילת `mcp` בסביבה נפרדת).

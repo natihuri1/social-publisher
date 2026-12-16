@@ -49,7 +49,7 @@ async def main():
             info = await s.initialize()
             check("SDK client initializes", info.server_info.name == "social-publisher" and bool(info.instructions))
             tools = (await s.list_tools()).tools
-            check("SDK lists 5 tools with schemas", sorted(t.name for t in tools) == ["cancel_post", "get_post_status", "list_channels", "list_posts", "schedule_post"] and all(t.input_schema.get("type") == "object" for t in tools))
+            check("SDK lists 6 tools with schemas", sorted(t.name for t in tools) == ["cancel_post", "get_post_status", "list_channels", "list_posts", "schedule_post", "set_post_cover"] and all(t.input_schema.get("type") == "object" for t in tools))
             call = lambda n, a=None: s.call_tool(n, a or {})
             txt = lambda r: r.content[0].text
             r = await call("list_channels")
@@ -84,6 +84,30 @@ async def main():
             alt_id = json.loads(txt(r))["id"]
             r = await call("schedule_post", {"channel": "Alien Music Lab", "platforms": ["facebook", "instagram"], "media_urls": [VIDEO], "caption": "trial", "publish_at": "now", "instagram_trial_reel": "SS_PERFORMANCE"})
             trial = json.loads(txt(r)); check("trial reel queued and echoed in options", not r.is_error and trial["options"] == {"ig_trial": "SS_PERFORMANCE"}, txt(r))
+            r = await call("schedule_post", {"channel": "Alien Music Lab", "platforms": ["instagram"], "media_urls": [img], "caption": "x", "publish_at": "now", "cover_url": img})
+            check("cover on an image post is refused", r.is_error and "video" in txt(r), txt(r))
+            r = await call("schedule_post", {"channel": "Alien Music Lab", "platforms": ["instagram"], "media_urls": [VIDEO], "caption": "x", "publish_at": "now", "cover_url": VIDEO})
+            check("cover_url that is a video is refused", r.is_error and "image" in txt(r), txt(r))
+            r = await call("schedule_post", {"channel": "Alien Music Lab", "platforms": ["facebook", "instagram", "youtube"], "media_urls": [VIDEO], "caption": "mcp cover", "youtube_title": "Covered", "publish_at": "now", "instagram_trial_reel": "SS_PERFORMANCE", "cover_url": img})
+            cov = json.loads(txt(r)); check("video with cover_url queued, cover echoed in options", not r.is_error and cov["options"] == {"ig_trial": "SS_PERFORMANCE", "cover": "999.jpg"}, txt(r))
+            # cover added to a post that is already in the queue
+            r = await call("schedule_post", {"channel": "Alien Music Lab", "platforms": ["instagram"], "media_urls": [VIDEO], "caption": "cover added later", "publish_at": "2031-07-01T10:00", "instagram_trial_reel": "SS_PERFORMANCE"})
+            lateid = json.loads(txt(r))["id"]
+            r = await call("set_post_cover", {"post_id": lateid, "cover_url": VIDEO})
+            check("set_post_cover refuses a non-image", r.is_error, txt(r))
+            r = await call("set_post_cover", {"post_id": fut["id"], "cover_url": img})
+            check("set_post_cover refuses an image post", r.is_error and "video" in txt(r), txt(r))
+            r = await call("set_post_cover", {"post_id": now_id, "cover_url": img})
+            check("set_post_cover refuses a published post", r.is_error, txt(r))
+            r = await call("set_post_cover", {"post_id": 999999, "cover_url": img})
+            check("set_post_cover on a missing post is a tool error", r.is_error)
+            r = await call("set_post_cover", {"post_id": lateid, "cover_url": img})
+            late = json.loads(txt(r)); check("set_post_cover adds the cover and keeps the other options and the time", not r.is_error and late["options"] == {"ig_trial": "SS_PERFORMANCE", "cover": "999.jpg"} and late["publish_at_local"] == "2031-07-01T10:00" and all(t["status"] == "pending" for t in late["targets"]), txt(r))
+            board = next(p for p in c.get("/api/posts").json() if p["id"] == lateid)
+            check("the added cover is stored as a JPEG and nothing else is left in the folder", httpx.get(B + board["thumb"]).content[:3] == b"\xff\xd8\xff" and board["thumb"].endswith("/999.jpg"))
+            import pathlib
+            tok = board["thumb"].split("/")[2]
+            check("media folder holds only the video and the cover", sorted(p.name for p in pathlib.Path("tests/.tmp/media", tok).iterdir()) == ["0.mp4", "999.jpg"], str(list(pathlib.Path("tests/.tmp/media", tok).iterdir())))
             raw = httpx.post(url, json={"jsonrpc": "2.0", "id": 77, "method": "tools/call", "params": {"name": "schedule_post", "arguments": {"channel": "Alien Music Lab", "platforms": ["youtube"], "media_urls": [VIDEO], "caption": "d", "youtube_title": "T", "publish_at": "2031-01-01T10:00", "youtube_tags": "[\"x y\", \"z\"]"}}}).json()["result"]
             check("tags sent as JSON text are parsed, not split into characters", not raw["isError"] and json.loads(raw["content"][0]["text"])["options"]["yt_tags"] == ["x y", "z"], str(raw))
             raw = httpx.post(url, json={"jsonrpc": "2.0", "id": 78, "method": "tools/call", "params": {"name": "schedule_post", "arguments": {"channel": "Alien Music Lab", "platforms": ["youtube"], "media_urls": [VIDEO], "caption": "d", "youtube_title": "T", "publish_at": "2031-01-01T10:00", "youtube_tags": "rock, pop"}}}).json()["result"]
@@ -93,11 +117,16 @@ async def main():
             await asyncio.sleep(8)
             log = httpx.get("http://127.0.0.1:9001/_dump").json()["log"]
             check("alt texts reach Instagram per carousel item", [x[2].get("alt_text") for x in log if x[0] == "IG1" and x[2].get("is_carousel_item") and x[2].get("alt_text")] == ["first alt", "second alt"])
-            tr = [x[2] for x in log if x[0] == "IG1" and x[2].get("trial_params")]
+            tr = [x[2] for x in log if x[0] == "IG1" and x[2].get("trial_params") and x[2].get("caption") == "trial"]
             check("trial_params sent to Instagram as JSON", len(tr) == 1 and json.loads(tr[0]["trial_params"]) == {"graduation_strategy": "SS_PERFORMANCE"} and tr[0]["media_type"] == "REELS", str(tr))
             check("regular reels carry no trial_params", all("trial_params" not in x[2] for x in log if x[0] == "IG1" and x[2].get("caption") == "now post"))
             ys = [x[2] for x in log if x[0] == "youtube" and x[1] == "start"]
             check("YouTube tags and category sent", ys and ys[-1].get("tags") == ["a", "b"] and ys[-1].get("category") == "24", str(ys))
+            cv = [x[2] for x in log if x[0] == "IG1" and x[2].get("caption") == "mcp cover"]
+            check("cover_url reaches Instagram together with trial_params", len(cv) == 1 and cv[0].get("cover_url", "").endswith("/999.jpg") and "trial_params" in cv[0], str(cv))
+            check("cover set on Facebook and YouTube too", sum(1 for x in log if x[1] == "thumbnails") == 1 and sum(1 for x in log if x[0] == "youtube" and x[1] == "thumb") == 1)
+            stc = json.loads(txt(await call("get_post_status", {"post_id": cov["id"]})))
+            check("covered post published on all three, no notes", all(x["status"] == "published" and not x["error"] for x in stc["targets"]) and len(stc["targets"]) == 3, str(stc))
             for pid in (alt_id, trial["id"], yt_id):
                 st2 = json.loads(txt(await call("get_post_status", {"post_id": pid})))
                 check(f"post {pid} published on all targets", all(x["status"] == "published" for x in st2["targets"]), str(st2))
