@@ -910,6 +910,27 @@ MCP_TOOLS = [
         "annotations": {"readOnlyHint": True},
     },
     {
+        "name": "reschedule_failed_post",
+        "title": "Reschedule a failed post",
+        "description": (
+            "Give a post whose publishing failed a new time. Every failed platform goes back to pending and "
+            "is published at publish_at; platforms that already published are left alone, so nothing is "
+            "posted twice. Refused if nothing failed, if a platform is still publishing, or if the media "
+            "was already deleted (failed posts keep their media for a week). If the failure says the server "
+            "restarted mid-publish, check the page first: the post may be live."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "post_id": {"type": "integer"},
+                "publish_at": {"type": "string", "description": "'YYYY-MM-DDTHH:MM' in Asia/Jerusalem, or 'now'"},
+            },
+            "required": ["post_id", "publish_at"],
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True},
+    },
+    {
         "name": "cancel_post",
         "title": "Cancel a pending post",
         "description": "Remove a post that has not started publishing. Cannot unpublish something already live.",
@@ -976,6 +997,27 @@ async def _mcp_tool(name: str, args: dict):
         fmt = lambda d: d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         ids = db.q("SELECT id, caption FROM posts WHERE scheduled_at>=? AND scheduled_at<? ORDER BY scheduled_at LIMIT 200", (fmt(start), fmt(end)))
         return [dict(_post_view(r["id"]), caption=r["caption"][:200]) for r in ids]
+    if name == "reschedule_failed_post":
+        post_id = int(args.get("post_id", 0))
+        post = db.one("SELECT id, media_deleted FROM posts WHERE id=?", (post_id,))
+        if not post:
+            raise HTTPException(404, "post not found")
+        counts = {r["status"]: r["n"] for r in db.q("SELECT status, COUNT(*) n FROM targets WHERE post_id=? GROUP BY status", (post_id,))}
+        if not counts.get("failed"):
+            raise HTTPException(400, "this post has no failed platform to reschedule")
+        if counts.get("processing"):
+            raise HTTPException(400, "a platform of this post is publishing right now; try again in a minute")
+        if post["media_deleted"]:
+            raise HTTPException(400, "the media of this post was already deleted; create the post again with schedule_post")
+        when_raw = str(args.get("publish_at", "")).strip()
+        if not when_raw:
+            raise HTTPException(400, "publish_at is required ('YYYY-MM-DDTHH:MM' Asia/Jerusalem, or 'now')")
+        when = _parse_when(when_raw)
+        if when_raw != "now" and when < db.now_iso():
+            raise HTTPException(400, f"publish_at {when_raw} is in the past (Asia/Jerusalem). Use 'now' to publish immediately.")
+        db.ex("UPDATE posts SET scheduled_at=? WHERE id=?", (when, post_id))
+        db.ex("UPDATE targets SET status='pending', attempts=0, next_try_at=NULL, error=NULL WHERE post_id=? AND status='failed'", (post_id,))
+        return _post_view(post_id)
     if name == "cancel_post":
         post_id = int(args.get("post_id", 0))
         post = db.one("SELECT * FROM posts WHERE id=?", (post_id,))

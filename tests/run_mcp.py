@@ -49,7 +49,7 @@ async def main():
             info = await s.initialize()
             check("SDK client initializes", info.server_info.name == "social-publisher" and bool(info.instructions))
             tools = (await s.list_tools()).tools
-            check("SDK lists 6 tools with schemas", sorted(t.name for t in tools) == ["cancel_post", "get_post_status", "list_channels", "list_posts", "schedule_post", "set_post_cover"] and all(t.input_schema.get("type") == "object" for t in tools))
+            check("SDK lists 7 tools with schemas", sorted(t.name for t in tools) == ["cancel_post", "get_post_status", "list_channels", "list_posts", "reschedule_failed_post", "schedule_post", "set_post_cover"] and all(t.input_schema.get("type") == "object" for t in tools))
             call = lambda n, a=None: s.call_tool(n, a or {})
             txt = lambda r: r.content[0].text
             r = await call("list_channels")
@@ -138,6 +138,22 @@ async def main():
             log = httpx.get("http://127.0.0.1:9001/_dump").json()["log"]
             refused = [x[2] for x in log if x[0] == "IG1" and x[2].get("caption") == "trial refused"]
             check("refused trial reel: two attempts (with and without share_to_feed), no regular reel, error kept", st3["status"] != "published" and "Trial Reel" in (st3["error"] or "") and len(refused) == 2 and all("trial_params" in x for x in refused) and "share_to_feed" in refused[0] and "share_to_feed" not in refused[1], str(st3) + str(refused))
+            # a failed post can be moved to a new time; published platforms stay untouched
+            r = await call("reschedule_failed_post", {"post_id": now_id, "publish_at": "now"})
+            check("reschedule refuses a post with nothing failed", r.is_error and "no failed" in txt(r), txt(r))
+            r = await call("reschedule_failed_post", {"post_id": 999999, "publish_at": "now"})
+            check("reschedule on a missing post is a tool error", r.is_error)
+            import sqlite3
+            con = sqlite3.connect("tests/.tmp/publisher.db", timeout=10)  # skip the retry back-off: mark it failed as the third attempt would
+            con.execute("UPDATE targets SET status='failed', attempts=3, error='boom' WHERE post_id=?", (rid,)); con.commit(); con.close()
+            r = await call("reschedule_failed_post", {"post_id": rid, "publish_at": "2020-01-01T10:00"})
+            check("reschedule refuses a past time", r.is_error and "past" in txt(r), txt(r))
+            r = await call("reschedule_failed_post", {"post_id": rid, "publish_at": "2031-08-01T09:15"})
+            rs = json.loads(txt(r)) if not r.is_error else {}
+            check("failed post moved to the new time and back to pending", not r.is_error and rs["publish_at_local"] == "2031-08-01T09:15" and rs["targets"][0]["status"] == "pending" and rs["targets"][0]["attempts"] == 0 and not rs["targets"][0]["error"], txt(r))
+            httpx.post("http://127.0.0.1:9001/_flags", json={"reject_trial": False})
+            r = await call("reschedule_failed_post", {"post_id": rid, "publish_at": "now"})
+            check("a pending post is not a failed one", r.is_error, txt(r))
             httpx.post("http://127.0.0.1:9001/_flags", json={"reject_trial": False})
             r = await call("cancel_post", {"post_id": now_id})
             check("published post cannot be cancelled", r.is_error, txt(r))
