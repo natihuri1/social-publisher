@@ -155,6 +155,28 @@ check("editing a published post refused", c.patch(f"/api/posts/{car}", json={"ca
 check("retry refused for non-failed target", c.post(f"/api/targets/{posts[car]['targets'][0]['id']}/retry").status_code == 400)
 check("delete post", c.delete(f"/api/posts/{fut}").status_code == 200 and anon.get(thumb).status_code == 404)
 check("index and legal pages served", all(anon.get(p).status_code == 200 for p in ("/", "/studio", "/assets/hero.webp", "/privacy", "/terms", "/health")))
+# insights
+check("insights need a login", anon.get("/api/insights", params={"brand": "Alien Music Lab"}).status_code == 401)
+flag0(deny_insights=True)
+d = c.get("/api/insights", params={"brand": "Alien Music Lab"}).json()
+errs = {a["platform"]: a["error"] for a in d["accounts"]}
+check("missing Meta permission is explained, YouTube still works", "חבר מחדש" in (errs["instagram"] or "") and "חבר מחדש" in (errs["facebook"] or "") and errs["youtube"] is None, str(errs))
+check("posts are listed even without the permission, with empty numbers not zeros", next(p for p in d["posts"] if p["media_id"] == "M1")["views"] is None)
+flag0(deny_insights=False)
+check("cache is used until a refresh", next(p for p in c.get("/api/insights", params={"brand": "Alien Music Lab"}).json()["posts"] if p["media_id"] == "M1")["views"] is None)
+d = c.get("/api/insights", params={"brand": "alien music lab", "refresh": 1}).json(); by = {p["media_id"]: p for p in d["posts"]}
+check("old posts are left out, reel not counted twice", sorted(by) == ["M1", "M2", "P1_2", "R1", "V2"], str(sorted(by)))
+check("instagram reel numbers", [by["M1"][k] for k in ("views", "reach", "likes", "comments", "shares", "saves", "avg_watch_s", "skip_pct")] == [113, 98, 3, 1, 0, 2, 4.1, 58.2], str(by["M1"]))
+check("carousel has no reel metrics", by["M2"]["kind"] == "carousel" and by["M2"]["skip_pct"] is None and by["M2"]["reach"] == 98, str(by["M2"]))
+check("facebook reel and post numbers", [by["R1"][k] for k in ("views", "likes", "comments", "shares", "avg_watch_s")] == [232, 3, 0, 4, 2.4] and [by["P1_2"][k] for k in ("views", "reach", "likes", "shares")] == [10, 9, 1, 2], str(by["R1"]) + str(by["P1_2"]))
+check("youtube counters, missing likes stay empty", by["V2"]["views"] == 52 and by["V2"]["likes"] is None, str(by["V2"]))
+check("errors cleared after success", all(a["error"] is None for a in d["accounts"]), str(d["accounts"]))
+flag0(deny_insights=True)
+d = c.get("/api/insights", params={"brand": "Alien Music Lab", "refresh": 1}).json()
+check("a failed refresh keeps the last known numbers", next(p for p in d["posts"] if p["media_id"] == "M1")["views"] == 113)
+flag0(deny_insights=False)
+noredir = httpx.Client(base_url=B, cookies=c.cookies)
+check("insights permissions are asked for only by their own button", "read_insights" in noredir.get("/auth/meta/start?insights=1").headers["location"] and "insights" not in noredir.get("/auth/meta/start").headers["location"])
 # automation API
 api = httpx.Client(base_url=B, timeout=60)
 check("automation API refuses without a token", api.get("/api/v1/accounts").status_code == 401 and api.post("/api/v1/posts", json={}).status_code == 401)

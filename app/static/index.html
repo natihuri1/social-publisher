@@ -87,6 +87,17 @@ main{max-width:1500px;margin:0 auto;padding:6px 32px 70px;min-height:60vh}
 .empty{color:#B3AA9A;font-size:13.5px;padding:6px 4px}
 .legend{display:flex;gap:14px;color:var(--mute);font-size:13px;margin-inline-start:auto;flex-wrap:wrap}
 
+/* insights */
+select{background:var(--sheet);border:1.5px solid var(--line);border-radius:12px;padding:7px 12px}
+.tablewrap{overflow-x:auto;background:var(--sheet);border-radius:20px;box-shadow:0 6px 18px rgba(90,70,40,.07)}
+.ins{border-collapse:collapse;width:100%;font-size:14.5px}
+.ins th,.ins td{padding:10px 12px;text-align:start;border-bottom:1px solid var(--line);white-space:nowrap}
+.ins th button{background:none;border:0;padding:0;cursor:pointer;font-weight:600;color:var(--mute)}
+.ins th[aria-sort] button{color:var(--go-deep)}
+.ins td.cap{white-space:normal;min-width:210px;max-width:380px}
+.ins td.cap a{color:var(--ink);text-decoration:none;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.ins td.cap a:hover{text-decoration:underline}
+
 /* forms */
 .form{max-width:760px;display:grid;gap:20px}
 #tab-new,#tab-accounts,#tab-settings{background:var(--sheet);border-radius:24px;padding:30px 32px;max-width:860px;box-shadow:0 6px 18px rgba(90,70,40,.07)}
@@ -191,6 +202,7 @@ dialog::backdrop{background:rgba(28,39,24,.5)}
     <h1 class="brandmark"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M37 30C37 15 29 6 14 6c0 15 8 24 23 24z" fill="#8FA672"/><path d="M26 35c0-13-8-21-23-21 0 13 8 21 23 21z" fill="#5A7A45"/></svg>מנוע הסושיאל</h1>
     <div class="tabs" role="tablist">
       <button class="tab" role="tab" data-tab="board">הלוח</button>
+      <button class="tab" role="tab" data-tab="insights">נתונים</button>
       <button class="tab" role="tab" data-tab="new">פוסט חדש</button>
       <button class="tab" role="tab" data-tab="accounts">חשבונות</button>
       <button class="tab" role="tab" data-tab="settings">הגדרות</button>
@@ -217,6 +229,20 @@ dialog::backdrop{background:rgba(28,39,24,.5)}
       </div>
       <div class="stats" id="stats"></div>
       <div class="week" id="week"></div>
+    </section>
+
+    <section id="tab-insights" hidden>
+      <div class="weekbar">
+        <h2>נתונים</h2>
+        <select id="insBrand" aria-label="ערוץ"></select>
+        <select id="insDays" aria-label="תקופה"><option value="7">7 ימים</option><option value="30" selected>30 ימים</option><option value="90">90 ימים</option></select>
+        <select id="insPlat" aria-label="פלטפורמה"><option value="">כל הפלטפורמות</option><option value="instagram">אינסטגרם</option><option value="facebook">פייסבוק</option><option value="youtube">יוטיוב</option></select>
+        <button class="btn ghost small" id="insRefresh">רענן עכשיו</button>
+      </div>
+      <div id="insNotes"></div>
+      <div class="stats" id="insStats"></div>
+      <div class="tablewrap"><table class="ins" id="insTable"></table></div>
+      <p class="hint">המספרים הם סך הכול מאז הפרסום. "–" אומר שהפלטפורמה לא נתנה את הנתון, לא אפס. דילוג: כמה עזבו ב-3 השניות הראשונות.</p>
     </section>
 
     <section id="tab-new" hidden>
@@ -272,6 +298,7 @@ dialog::backdrop{background:rgba(28,39,24,.5)}
       <div class="actions" style="margin-bottom:20px">
         <a class="btn" href="/auth/meta/start">חבר פייסבוק ואינסטגרם</a>
         <a class="btn" href="/auth/google/start">חבר ערוץ יוטיוב</a>
+        <a class="btn ghost" href="/auth/meta/start?insights=1">חבר מחדש עם נתונים</a>
       </div>
       <p class="hint" style="margin-bottom:16px">חשבונות עם אותו שם מותג מוצגים יחד בטופס הפוסט. כדי לצרף ערוץ יוטיוב לעמוד, תן לו את אותו שם מותג.</p>
       <div id="acctList"></div>
@@ -368,9 +395,10 @@ $('#logout').addEventListener('click', async () => { await api('/api/logout', {m
 let accounts = [], timer = null;
 function show(tab) {
   document.querySelectorAll('.tab').forEach(t => t.setAttribute('aria-selected', t.dataset.tab === tab));
-  ['board', 'new', 'accounts', 'settings'].forEach(t => $('#tab-' + t).hidden = t !== tab);
+  ['board', 'insights', 'new', 'accounts', 'settings'].forEach(t => $('#tab-' + t).hidden = t !== tab);
   clearInterval(timer);
   if (tab === 'board') { loadBoard(); timer = setInterval(loadBoard, 15000); }
+  if (tab === 'insights') loadInsights();
   if (tab === 'new') renderDest();
   if (tab === 'accounts') loadAccounts();
   if (tab === 'settings') loadSettings();
@@ -548,6 +576,47 @@ $('#postForm').addEventListener('submit', e => {
 });
 
 /* ---- accounts ---- */
+/* ---- insights ---- */
+let ins = null, insSort = {key: 'published_at', dir: -1}, insReq = 0;
+const KIND = {reel: 'ריל', carousel: 'קרוסלה', image: 'תמונה', video: 'סרטון', post: 'פוסט'};
+const INS_COLS = [['published_at', 'תאריך'], ['title', 'פוסט'], ['kind', 'סוג'], ['views', 'צפיות'], ['reach', 'חשיפה'], ['avg_watch_s', 'זמן צפייה'], ['skip_pct', 'דילוג'], ['likes', 'לייקים'], ['comments', 'תגובות'], ['shares', 'שיתופים'], ['saves', 'שמירות']];
+async function loadInsights(refresh) {
+  const sel = $('#insBrand'), brands = [...new Set(accounts.map(a => a.brand))];
+  const keep = sel.value;
+  sel.replaceChildren(...brands.map(b => el('option', {value: b, text: b})));
+  if (brands.includes(keep)) sel.value = keep;
+  if (!brands.length) { $('#insNotes').replaceChildren(el('p', {class: 'empty', text: 'עוד לא חוברו חשבונות.'})); return; }
+  const req = ++insReq, btn = $('#insRefresh');
+  btn.disabled = true; btn.textContent = 'טוען נתונים...';
+  try {
+    const d = await api(`/api/insights?brand=${encodeURIComponent(sel.value)}&days=${$('#insDays').value}${refresh === true ? '&refresh=1' : ''}`);
+    if (req === insReq) { ins = d; renderInsights(); }
+  } catch (e) { if (req === insReq) flash(e.message); }
+  finally { if (req === insReq) { btn.disabled = false; btn.textContent = 'רענן עכשיו'; } }
+}
+function renderInsights() {
+  if (!ins) return;
+  const plat = $('#insPlat').value, rows = ins.posts.filter(p => !plat || p.platform === plat);
+  $('#insNotes').replaceChildren(...ins.accounts.filter(a => a.error && (!plat || a.platform === plat)).map(a => el('div', {class: 'flash err', text: `${a.name} (${PLAT[a.platform]}): ${a.error}`})));
+  const has = k => rows.filter(p => p[k] != null), sum = k => has(k).length ? has(k).reduce((s, p) => s + p[k], 0).toLocaleString('he-IL') : '–';
+  const best = [...has('views')].sort((a, b) => b.views - a.views)[0];
+  const stat = (cls, n, label) => el('div', {class: 'stat ' + cls}, el('b', {text: n}), el('span', {text: label}));
+  $('#insStats').replaceChildren(stat('', rows.length, 'פוסטים'), stat('ok', sum('views'), 'צפיות'), stat('', sum('comments'), 'תגובות'), stat('', sum('shares'), 'שיתופים'),
+    stat('next', best ? best.title.split('\n')[0] || 'ללא כיתוב' : 'אין נתונים', best ? `הכי נצפה: ${best.views.toLocaleString('he-IL')} (${PLAT[best.platform]})` : ''));
+  const {key, dir} = insSort;
+  rows.sort((a, b) => a[key] == null ? (b[key] == null ? 0 : 1) : b[key] == null ? -1 : (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0) * dir);
+  const val = (p, k) => k === 'published_at' ? new Intl.DateTimeFormat('he-IL', {timeZone: TZ, day: 'numeric', month: 'numeric'}).format(new Date(p[k])) : k === 'kind' ? KIND[p[k]] || p[k]
+    : p[k] == null ? '–' : k === 'avg_watch_s' ? p[k] + ' שנ׳' : k === 'skip_pct' ? p[k] + '%' : p[k].toLocaleString('he-IL');
+  $('#insTable').replaceChildren(
+    el('thead', {}, el('tr', {}, ...INS_COLS.map(([k, label]) => el('th', {'aria-sort': k === key ? (dir < 0 ? 'descending' : 'ascending') : null},
+      el('button', {text: label + (k === key ? (dir < 0 ? ' ↓' : ' ↑') : ''), onclick: () => { insSort = {key: k, dir: k === key ? -dir : -1}; renderInsights(); }}))))),
+    el('tbody', {}, ...rows.map(p => el('tr', {}, ...INS_COLS.map(([k]) => k === 'title'
+      ? el('td', {class: 'cap'}, el('a', {href: p.url, target: '_blank', rel: 'noopener', text: p.title || 'ללא כיתוב'}))
+      : k === 'kind' ? el('td', {}, el('span', {class: 'plat', text: PLAT[p.platform]}), ' ' + val(p, k)) : el('td', {text: val(p, k)}))))));
+}
+$('#insBrand').onchange = () => loadInsights(); $('#insDays').onchange = () => loadInsights();
+$('#insPlat').onchange = renderInsights; $('#insRefresh').onclick = () => loadInsights(true);
+
 async function loadAccounts() {
   accounts = await api('/api/accounts');
   const box = $('#acctList'); box.replaceChildren();
