@@ -69,6 +69,36 @@ async def rupload(request):
     LOG.append(("rupload", request.path_params["vid"], {"auth": request.headers.get("authorization", "")[:6]}))
     return JSONResponse({"success": ok})
 
+async def edge_get(request):
+    node, edge, q = request.path_params["node"], request.path_params["edge"], request.query_params
+    old = "2020-01-01T10:00:00+0000"
+    now = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+0000")
+    deny = JSONResponse({"error": {"message": "(#10) Application does not have permission for this action", "code": 10}}, status_code=403)
+    vals = lambda d: JSONResponse({"data": [{"name": k, "values": [{"value": v}]} for k, v in d.items()]})
+    if edge == "media":
+        return JSONResponse({"data": [
+            {"id": "M1", "caption": "Reel one", "media_type": "VIDEO", "media_product_type": "REELS", "permalink": "https://www.instagram.com/reel/M1/", "timestamp": now, "like_count": 3, "comments_count": 1},
+            {"id": "M2", "caption": "Carousel", "media_type": "CAROUSEL_ALBUM", "media_product_type": "FEED", "permalink": "https://www.instagram.com/p/M2/", "timestamp": now, "like_count": 0, "comments_count": 0},
+            {"id": "M3", "media_type": "IMAGE", "media_product_type": "FEED", "timestamp": old}]})
+    if edge == "video_reels":
+        return JSONResponse({"data": [{"id": "R1", "description": "FB reel", "created_time": now, "permalink_url": "/reel/R1/"}]})
+    if edge == "posts":
+        return JSONResponse({"data": [
+            {"id": "P1_1", "message": "FB reel", "created_time": now, "permalink_url": "https://www.facebook.com/reel/R1/"},
+            {"id": "P1_2", "message": "FB album", "created_time": now, "permalink_url": "https://www.facebook.com/P1_2", "shares": {"count": 2}}]})
+    if FLAGS.get("deny_insights"):
+        return deny
+    if edge == "video_insights":
+        return vals({"fb_reels_total_plays": 232, "post_video_avg_time_watched": 2400, "post_video_likes_by_reaction_type": {"REACTION_LIKE": 2, "REACTION_LOVE": 1}, "post_video_social_actions": {"SHARE": 4}})
+    if edge == "insights":
+        asked = q["metric"].split(",")
+        if "reels_skip_rate" in asked and (len(asked) > 1 or FLAGS.get("no_skip")):
+            return JSONResponse({"error": {"message": "unsupported metric", "code": 100}}, status_code=400)
+        known = {"reach": 98, "views": 113, "saved": 2, "shares": 0, "ig_reels_avg_watch_time": 4100, "reels_skip_rate": 58.2,
+                 "post_media_view": 10, "post_total_media_view_unique": 9, "post_reactions_by_type_total": {"like": 1}}
+        return vals({k: known[k] for k in asked})
+    return JSONResponse({"data": []})
+
 async def node_get(request):
     fields = request.query_params.get("fields", "")
     if "status_code" in fields:
@@ -87,7 +117,12 @@ async def g_userinfo(request):
     return JSONResponse({"email": FLAGS.get("login_email", "Owner@Example.com"), "email_verified": FLAGS.get("email_verified", True)})
 
 async def yt_channels(request):
+    if "contentDetails" in request.query_params.get("part", ""):
+        return JSONResponse({"items": [{"id": "CH1", "contentDetails": {"relatedPlaylists": {"uploads": "UU1"}}}]})
     return JSONResponse({"items": [{"id": "CH1", "snippet": {"title": "Alien Music Lab TV"}}]})
+
+async def yt_playlist(request):
+    return JSONResponse({"items": [{"contentDetails": {"videoId": "V1", "videoPublishedAt": "2020-01-01T00:00:00Z"}}, {"contentDetails": {"videoId": "V2"}}]})
 
 async def yt_start(request):
     body = await request.json()
@@ -105,6 +140,11 @@ async def yt_put(request):
 async def yt_videos(request):
     # The first check of each video says "processing", the next one "succeeded".
     vid = request.query_params.get("id")
+    if "statistics" in request.query_params.get("part", ""):
+        now = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return JSONResponse({"items": [
+            {"id": "V1", "snippet": {"title": "old", "publishedAt": "2020-01-01T00:00:00Z"}, "statistics": {"viewCount": "5"}},
+            {"id": "V2", "snippet": {"title": "Guess the song", "publishedAt": now}, "statistics": {"viewCount": "52", "commentCount": "0"}}]})
     seen = FLAGS.setdefault("_yt_seen", {})
     seen[vid] = seen.get(vid, 0) + 1
     LOG.append(("youtube", "processing", {"id": vid, "n": seen[vid]}))
@@ -133,10 +173,11 @@ app = Starlette(routes=[
     Route("/rupload/{vid}", rupload, methods=["POST"]),
     Route("/gtoken", g_token, methods=["POST"]),
     Route("/yt/channels", yt_channels), Route("/guserinfo", g_userinfo),
-    Route("/yt/videos", yt_videos), Route("/ytthumb", yt_thumb, methods=["POST"]),
+    Route("/yt/playlistItems", yt_playlist), Route("/yt/videos", yt_videos), Route("/ytthumb", yt_thumb, methods=["POST"]),
     Route("/ytstart", yt_start, methods=["POST"]),
     Route("/ytput", yt_put, methods=["PUT"]),
     Route("/_dump", dump), Route("/_flags", flags, methods=["POST"]), Route("/sample.mp4", sample_video),
     Route("/v25.0/{node}/{edge}", node_post, methods=["POST"]),
+    Route("/v25.0/{node}/{edge}", edge_get, methods=["GET"]),
     Route("/v25.0/{node}", node_get),
 ])

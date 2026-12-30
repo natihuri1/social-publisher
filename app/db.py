@@ -48,6 +48,19 @@ CREATE TABLE IF NOT EXISTS targets (
   result_url TEXT,
   published_at TEXT
 );
+CREATE TABLE IF NOT EXISTS insights (
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  media_id TEXT NOT NULL,
+  published_at TEXT NOT NULL,
+  data TEXT NOT NULL,
+  fetched_at TEXT NOT NULL,
+  PRIMARY KEY (account_id, media_id)
+);
+CREATE TABLE IF NOT EXISTS insights_state (
+  account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+  checked_at TEXT NOT NULL,
+  error TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_targets_status ON targets(status);
 CREATE INDEX IF NOT EXISTS idx_posts_sched ON posts(scheduled_at);
 """

@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import db, publishers, scheduler
+from . import db, insights, publishers, scheduler
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 # httpx logs full request URLs, which include access tokens - keep those out of the logs.
@@ -39,6 +39,9 @@ META_SCOPES = os.environ.get(
     "META_SCOPES",
     "pages_show_list,pages_read_engagement,pages_manage_posts,instagram_basic,instagram_content_publish,business_management",
 )
+# Asked for only by the "reconnect with insights" button, so an app that does not have these
+# permissions yet can still connect for publishing.
+META_INSIGHTS_SCOPES = "instagram_manage_insights,read_insights"
 GOOGLE_USERINFO = os.environ.get("GOOGLE_USERINFO_URL", "https://openidconnect.googleapis.com/v1/userinfo")
 GOOGLE_SCOPES = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".bmp", ".gif"}
@@ -257,7 +260,7 @@ def _back(msg: str, ok: bool = False) -> RedirectResponse:
 
 
 @app.get("/auth/meta/start")
-def meta_start(request: Request):
+def meta_start(request: Request, insights: int = 0):
     require_login(request)
     if not (db.get_setting("meta_app_id") and db.get_setting("meta_app_secret")):
         return _back("חסרים App ID ו-App Secret של Meta בהגדרות")
@@ -268,7 +271,7 @@ def meta_start(request: Request):
             "client_id": db.get_setting("meta_app_id"),
             "redirect_uri": public_url() + "/auth/meta/callback",
             "state": st,
-            "scope": META_SCOPES,
+            "scope": META_SCOPES + ("," + META_INSIGHTS_SCOPES if insights else ""),
             "response_type": "code",
         }
     )
@@ -781,6 +784,12 @@ def list_posts(request: Request, start: str = "", end: str = ""):
     return out
 
 
+@app.get("/api/insights")
+async def get_insights(request: Request, brand: str = "", days: int = 30, refresh: int = 0):
+    require_login(request)
+    return await insights.report(brand, days, bool(refresh))
+
+
 @app.patch("/api/posts/{post_id}")
 async def edit_post(post_id: int, request: Request):
     require_login(request)
@@ -931,6 +940,29 @@ MCP_TOOLS = [
         "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True},
     },
     {
+        "name": "get_insights",
+        "title": "Get post performance",
+        "description": (
+            "How a channel's published posts perform on Instagram, Facebook and YouTube: views, reach, likes, "
+            "comments, shares, saves, average watch time in seconds and skip rate in percent (left within 3 "
+            "seconds). Lifetime totals per post, for posts published in the last `days`, including posts that "
+            "were not published through this queue. null means the platform did not give that number, not zero. "
+            "Check `accounts[].error` before drawing conclusions. Data is cached for up to 3 hours unless "
+            "refresh is true."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "channel": {"type": "string", "description": "Channel name exactly as list_channels returns it"},
+                "days": {"type": "integer", "minimum": 1, "maximum": 90, "description": "Default 30"},
+                "refresh": {"type": "boolean", "description": "Read fresh numbers from the platforms now"},
+            },
+            "required": ["channel"],
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True, "openWorldHint": True},
+    },
+    {
         "name": "cancel_post",
         "title": "Cancel a pending post",
         "description": "Remove a post that has not started publishing. Cannot unpublish something already live.",
@@ -1018,6 +1050,11 @@ async def _mcp_tool(name: str, args: dict):
         db.ex("UPDATE posts SET scheduled_at=? WHERE id=?", (when, post_id))
         db.ex("UPDATE targets SET status='pending', attempts=0, next_try_at=NULL, error=NULL WHERE post_id=? AND status='failed'", (post_id,))
         return _post_view(post_id)
+    if name == "get_insights":
+        channel = str(args.get("channel", ""))
+        if not db.one("SELECT id FROM accounts WHERE lower(brand)=lower(?)", (channel,)):
+            raise HTTPException(400, f"unknown channel '{channel}'. Call list_channels for the exact names.")
+        return await insights.report(channel, int(args.get("days") or 30), bool(args.get("refresh")))
     if name == "cancel_post":
         post_id = int(args.get("post_id", 0))
         post = db.one("SELECT * FROM posts WHERE id=?", (post_id,))

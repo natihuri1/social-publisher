@@ -49,7 +49,7 @@ async def main():
             info = await s.initialize()
             check("SDK client initializes", info.server_info.name == "social-publisher" and bool(info.instructions))
             tools = (await s.list_tools()).tools
-            check("SDK lists 7 tools with schemas", sorted(t.name for t in tools) == ["cancel_post", "get_post_status", "list_channels", "list_posts", "reschedule_failed_post", "schedule_post", "set_post_cover"] and all(t.input_schema.get("type") == "object" for t in tools))
+            check("SDK lists 8 tools with schemas", sorted(t.name for t in tools) == ["cancel_post", "get_insights", "get_post_status", "list_channels", "list_posts", "reschedule_failed_post", "schedule_post", "set_post_cover"] and all(t.input_schema.get("type") == "object" for t in tools))
             call = lambda n, a=None: s.call_tool(n, a or {})
             txt = lambda r: r.content[0].text
             r = await call("list_channels")
@@ -159,6 +159,10 @@ async def main():
             check("published post cannot be cancelled", r.is_error, txt(r))
             r = await call("cancel_post", {"post_id": fut["id"]})
             check("pending post is cancelled", not r.is_error and (await call("get_post_status", {"post_id": fut["id"]})).is_error)
+            r = await call("get_insights", {"channel": "Alien Music Lab", "refresh": True})
+            check("get_insights returns posts from all three platforms", not r.is_error and {p["platform"] for p in json.loads(txt(r))["posts"]} == {"facebook", "instagram", "youtube"} and "PT1" not in txt(r), txt(r)[:300])
+            r = await call("get_insights", {"channel": "Nope"})
+            check("get_insights refuses an unknown channel", r.is_error)
             r = await call("get_post_status", {"post_id": 999999})
             check("missing post is a tool error", r.is_error)
 asyncio.run(main())
